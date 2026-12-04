@@ -56,7 +56,9 @@ def genkey() -> None:
 async def register() -> None:
     async with aiohttp.ClientSession() as session:
         api = TeslaFleetApi(session=session, region=REGION)
-        await api.partner_login(env("TESLA_CLIENT_ID"), env("TESLA_CLIENT_SECRET"), SCOPES)
+        # Partner tokens (client credentials) must not ask for offline_access.
+        partner_scopes = [s for s in SCOPES if s != "offline_access"]
+        await api.partner_login(env("TESLA_CLIENT_ID"), env("TESLA_CLIENT_SECRET"), partner_scopes)
         result = await api.partner.register(domain())
         print("Registered domain:", result.get("response", {}).get("domain", domain()))
 
