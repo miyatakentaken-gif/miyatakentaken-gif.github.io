@@ -23,7 +23,6 @@ SCOPES = [
     "offline_access",
     "vehicle_device_data",
     "vehicle_cmds",
-    "vehicle_charging_cmds",
 ]
 PUBLIC_KEY_FILE = Path(__file__).resolve().parent.parent / ".well-known/appspecific/com.tesla.3p.public-key.pem"
 
