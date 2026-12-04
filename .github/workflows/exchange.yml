@@ -1,0 +1,32 @@
+name: Exchange Tesla code
+
+on:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: "Paste the Tesla sign-in code here"
+        required: true
+        type: string
+
+concurrency:
+  group: tesla
+  cancel-in-progress: false
+
+jobs:
+  exchange:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Save refresh token
+        working-directory: tesla
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
+          TESLA_AUTH_CODE: ${{ inputs.code }}
+        run: python setup_steps.py exchange
