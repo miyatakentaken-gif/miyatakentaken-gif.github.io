@@ -58,7 +58,22 @@ async def register() -> None:
         api = TeslaFleetApi(session=session, region=REGION)
         # Partner tokens (client credentials) must not ask for offline_access.
         partner_scopes = [s for s in SCOPES if s != "offline_access"]
-        await api.partner_login(env("TESLA_CLIENT_ID"), env("TESLA_CLIENT_SECRET"), partner_scopes)
+        cid, csec = env("TESLA_CLIENT_ID"), env("TESLA_CLIENT_SECRET")
+        print(f"Client ID length {len(cid)}, secret length {len(csec)}")
+        async with session.post(
+            "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
+            data={
+                "grant_type": "client_credentials",
+                "client_id": cid,
+                "client_secret": csec,
+                "audience": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+                "scope": " ".join(partner_scopes),
+            },
+        ) as resp:
+            body = await resp.json(content_type=None)
+            if not resp.ok:
+                sys.exit(f"Tesla token error {resp.status}: {body.get('error')} - {body.get('error_description')}")
+            api._access_token = body["access_token"]
         result = await api.partner.register(domain())
         print("Registered domain:", result.get("response", {}).get("domain", domain()))
 
