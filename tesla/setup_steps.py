@@ -101,18 +101,25 @@ def login_url() -> None:
 async def exchange() -> None:
     code = env("TESLA_AUTH_CODE")
     async with aiohttp.ClientSession() as session:
-        oauth = TeslaFleetOAuth(
-            session=session,
-            region=REGION,
-            client_id=env("TESLA_CLIENT_ID"),
-            client_secret=env("TESLA_CLIENT_SECRET"),
-            redirect_uri=redirect_uri(),
-        )
-        await oauth.get_refresh_token(code)
-        if not oauth.refresh_token:
-            sys.exit("Tesla did not return a refresh token - the code may have expired. Sign in again.")
-        set_repo_secret("TESLA_REFRESH_TOKEN", oauth.refresh_token)
-        print("Saved refresh token.")
+        async with session.post(
+            "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
+            data={
+                "grant_type": "authorization_code",
+                "client_id": env("TESLA_CLIENT_ID"),
+                "client_secret": env("TESLA_CLIENT_SECRET"),
+                "code": code,
+                "audience": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+                "redirect_uri": redirect_uri(),
+            },
+        ) as resp:
+            body = await resp.json(content_type=None)
+        if not resp.ok:
+            sys.exit(f"Tesla token error {resp.status}: {body.get('error')} - {body.get('error_description')}")
+        token = body.get("refresh_token")
+        if not token:
+            sys.exit("Tesla returned no refresh token (offline_access scope missing?).")
+        set_repo_secret("TESLA_REFRESH_TOKEN", token)
+        print("Saved refresh token. Scopes granted:", body.get("scope", "?"))
 
 
 async def status() -> None:
