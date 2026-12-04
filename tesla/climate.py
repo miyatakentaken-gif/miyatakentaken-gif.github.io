@@ -1,0 +1,111 @@
+"""Warm up the Tesla based on the outdoor feels-like temperature.
+
+Tiers (feels-like, deg F):
+  < 20    morning: defrost 3 min | 72F | front seats HIGH
+  20-32   morning: defrost 2 min | 70F | front seats MED
+  32-45   70F | front seats LOW
+  45-60   68F
+  > 60    do nothing (hot-weather rules not set yet)
+"Morning" = 3:00-8:59 AM Boston time. Defrost only runs in the morning.
+
+Run modes (MODE env): auto (default), dry-run (decide only, send nothing),
+test (just turn climate on at 70F so you can check the car responds).
+"""
+import asyncio
+import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import aiohttp
+
+from common import find_vin, make_client
+
+TZ = ZoneInfo("America/New_York")
+PLACES = {
+    "home": (42.3576, -71.1610),  # Brighton, MA
+    "work": (42.1584, -71.1448),  # Canton, MA
+}
+FRONT_LEFT, FRONT_RIGHT = 0, 1
+OFF, LOW, MED, HIGH = 0, 1, 2, 3
+
+
+def f_to_c(f: float) -> float:
+    return round((f - 32) * 5 / 9, 1)
+
+
+async def feels_like(session: aiohttp.ClientSession, place: str) -> float:
+    lat, lon = PLACES.get(place, PLACES["home"])
+    url = (
+        "https://api.open-meteo.com/v1/forecast"
+        f"?latitude={lat}&longitude={lon}"
+        "&current=temperature_2m,apparent_temperature&temperature_unit=fahrenheit"
+    )
+    async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
+        r.raise_for_status()
+        data = await r.json()
+    cur = data["current"]
+    print(f"Outdoor at {place}: {cur['temperature_2m']}F, feels like {cur['apparent_temperature']}F")
+    return float(cur["apparent_temperature"])
+
+
+def decide(feels: float, hour: int) -> dict | None:
+    morning = 3 <= hour <= 8
+    if feels < 20:
+        plan = {"temp_f": 72, "seat": HIGH, "defrost_s": 180 if morning else 0}
+    elif feels < 32:
+        plan = {"temp_f": 70, "seat": MED, "defrost_s": 120 if morning else 0}
+    elif feels < 45:
+        plan = {"temp_f": 70, "seat": LOW, "defrost_s": 0}
+    elif feels <= 60:
+        plan = {"temp_f": 68, "seat": OFF, "defrost_s": 0}
+    else:
+        return None
+    return plan
+
+
+async def main() -> None:
+    mode = os.environ.get("MODE", "auto").strip() or "auto"
+    place = os.environ.get("PLACE", "home").strip() or "home"
+    now = datetime.now(TZ)
+    print(f"Mode: {mode} | place: {place} | time: {now:%a %Y-%m-%d %H:%M} Boston")
+
+    async with aiohttp.ClientSession() as session:
+        if mode == "test":
+            plan = {"temp_f": 70, "seat": OFF, "defrost_s": 0}
+        else:
+            plan = decide(await feels_like(session, place), now.hour)
+        if plan is None:
+            print("Warm enough outside - nothing to do.")
+            return
+        print(f"Plan: cabin {plan['temp_f']}F, seats level {plan['seat']}, defrost {plan['defrost_s']}s")
+        if mode == "dry-run":
+            print("Dry run - no commands sent.")
+            return
+
+        api = await make_client(session)
+        vin = await find_vin(api)
+        car = api.vehicles.createSigned(vin)
+
+        print("Waking the car...")
+        await car.wake_up(wait=True, timeout=90)
+        await car.handshakeInfotainment()
+
+        temp_c = f_to_c(plan["temp_f"])
+        print(await car.set_temps(temp_c, temp_c))
+
+        if plan["defrost_s"]:
+            print("Defrost ON")
+            print(await car.set_preconditioning_max(True, False))
+            await asyncio.sleep(plan["defrost_s"])
+            print("Defrost OFF -> normal climate")
+            print(await car.set_preconditioning_max(False, False))
+
+        print(await car.auto_conditioning_start())
+        if plan["seat"] != OFF:
+            for seat in (FRONT_LEFT, FRONT_RIGHT):
+                print(await car.remote_seat_heater_request(seat, plan["seat"]))
+        print("Done.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

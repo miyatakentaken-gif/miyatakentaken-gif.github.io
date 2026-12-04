@@ -1,0 +1,53 @@
+name: Tesla warm-up
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "auto = by weather, dry-run = decide only, test = climate on at 70F"
+        required: true
+        default: auto
+        type: choice
+        options:
+          - auto
+          - dry-run
+          - test
+      place:
+        description: "Where the car is (for the weather lookup)"
+        required: true
+        default: home
+        type: choice
+        options:
+          - home
+          - work
+  # Lets an iPhone Shortcut start it: POST /repos/OWNER/REPO/dispatches
+  # body {"event_type":"warmup","client_payload":{"place":"home"}}
+  repository_dispatch:
+    types: [warmup]
+
+concurrency:
+  group: tesla
+  cancel-in-progress: false
+
+jobs:
+  warmup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Warm up the car
+        working-directory: tesla
+        env:
+          MODE: ${{ inputs.mode || github.event.client_payload.mode || 'auto' }}
+          PLACE: ${{ inputs.place || github.event.client_payload.place || 'home' }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
+          TESLA_REFRESH_TOKEN: ${{ secrets.TESLA_REFRESH_TOKEN }}
+          TESLA_PRIVATE_KEY: ${{ secrets.TESLA_PRIVATE_KEY }}
+        run: python climate.py
