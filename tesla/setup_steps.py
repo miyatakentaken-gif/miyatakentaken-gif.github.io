@@ -100,21 +100,29 @@ def login_url() -> None:
 
 async def exchange() -> None:
     code = env("TESLA_AUTH_CODE")
+    form = {
+        "grant_type": "authorization_code",
+        "client_id": env("TESLA_CLIENT_ID"),
+        "client_secret": env("TESLA_CLIENT_SECRET"),
+        "code": code,
+        "audience": "https://fleet-api.prd.na.vn.cloud.tesla.com",
+        "redirect_uri": redirect_uri(),
+    }
+    body: dict = {}
     async with aiohttp.ClientSession() as session:
-        async with session.post(
+        # The code is issued by auth.tesla.com; try that token endpoint first.
+        for url in (
+            "https://auth.tesla.com/oauth2/v3/token",
             "https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token",
-            data={
-                "grant_type": "authorization_code",
-                "client_id": env("TESLA_CLIENT_ID"),
-                "client_secret": env("TESLA_CLIENT_SECRET"),
-                "code": code,
-                "audience": "https://fleet-api.prd.na.vn.cloud.tesla.com",
-                "redirect_uri": redirect_uri(),
-            },
-        ) as resp:
-            body = await resp.json(content_type=None)
-        if not resp.ok:
-            sys.exit(f"Tesla token error {resp.status}: {body.get('error')} - {body.get('error_description')}")
+        ):
+            async with session.post(url, data=form) as resp:
+                body = await resp.json(content_type=None)
+            if resp.ok:
+                print("Token endpoint used:", url)
+                break
+            print(f"{url} -> {resp.status}: {body.get('error')} - {body.get('error_description')}")
+        else:
+            sys.exit("Both Tesla token endpoints refused the code. Get a fresh code and run again right away.")
         token = body.get("refresh_token")
         if not token:
             sys.exit("Tesla returned no refresh token (offline_access scope missing?).")
