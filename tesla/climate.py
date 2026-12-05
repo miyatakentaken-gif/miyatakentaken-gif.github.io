@@ -1,18 +1,28 @@
-"""Warm up the Tesla based on the outdoor feels-like temperature.
+"""Warm up the Tesla before the morning commute.
 
-Tiers (feels-like, deg F):
-  < 20    morning: defrost 3 min | 72F | driver seat HIGH
-  20-32   morning: defrost 2 min | 70F | driver seat MED
+Comfort tiers (outdoor feels-like, deg F):
+  < 20    72F | driver seat HIGH | steering wheel HIGH
+  20-32   70F | driver seat MED  | steering wheel LOW
   32-45   70F | driver seat LOW
   45-60   68F
   > 60    do nothing (hot-weather rules not set yet)
-"Morning" = 3:00-8:59 AM Boston time. Defrost only runs in the morning.
+
+Defrost (mornings 3:00-8:59 only): when it is at/below freezing, when frost is
+likely (<= 38F with the air close to its dew point), or when it is snowing /
+freezing-raining. 2 min normally, 3 min below 20F, 5 min in snow or ice.
+
+Scheduled weekday runs: start at 5:00, read battery + cabin temperature, pick
+the ready time (5:40, or 6:10 when battery >= 60%), start early enough for the
+cabin temperature, then watch the cabin warm up and self-tune the lead time.
 
 Run modes (MODE env): auto (default), dry-run (decide only, send nothing),
-test (just turn climate on at 70F so you can check the car responds).
+test (climate on at 70F), battery (print battery level and cabin temp).
 """
 import asyncio
+import json
 import os
+import subprocess
+from pathlib import Path
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -91,48 +101,209 @@ def f_to_c(f: float) -> float:
     return round((f - 32) * 5 / 9, 1)
 
 
-async def feels_like(session: aiohttp.ClientSession, place: str) -> float:
+def c_to_f(c: float | None) -> float | None:
+    return None if c is None else round(c * 9 / 5 + 32, 1)
+
+
+# ---------- weather ----------
+SNOW_ICE_CODES = {56, 57, 66, 67, 71, 73, 75, 77, 85, 86}
+
+
+async def weather(session: aiohttp.ClientSession, place: str) -> dict:
     lat, lon = PLACES.get(place, PLACES["home"])
     url = (
         "https://api.open-meteo.com/v1/forecast"
-        f"?latitude={lat}&longitude={lon}"
-        "&current=temperature_2m,apparent_temperature&temperature_unit=fahrenheit"
+        f"?latitude={lat}&longitude={lon}&temperature_unit=fahrenheit"
+        "&current=temperature_2m,apparent_temperature,dew_point_2m,weather_code,snowfall,precipitation"
     )
     async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
         r.raise_for_status()
-        data = await r.json()
-    cur = data["current"]
-    print(f"Outdoor at {place}: {cur['temperature_2m']}F, feels like {cur['apparent_temperature']}F")
-    return float(cur["apparent_temperature"])
+        cur = (await r.json())["current"]
+    w = {
+        "temp": float(cur["temperature_2m"]),
+        "feels": float(cur["apparent_temperature"]),
+        "dew": float(cur["dew_point_2m"]),
+        "code": int(cur.get("weather_code") or 0),
+        "snow": float(cur.get("snowfall") or 0),
+    }
+    print(f"Weather at {place}: {w['temp']}F, feels {w['feels']}F, dew point {w['dew']}F, code {w['code']}")
+    return w
 
 
-def decide(feels: float, hour: int) -> dict | None:
-    morning = 3 <= hour <= 8
-    if feels < 20:
-        plan = {"temp_f": 72, "seat": HIGH, "defrost_s": 180 if morning else 0}
-    elif feels < 32:
-        plan = {"temp_f": 70, "seat": MED, "defrost_s": 120 if morning else 0}
-    elif feels < 45:
-        plan = {"temp_f": 70, "seat": LOW, "defrost_s": 0}
-    elif feels <= 60:
-        plan = {"temp_f": 68, "seat": OFF, "defrost_s": 0}
-    else:
-        return None
-    return plan
-
-
-LATE_BATTERY_PCT = 60          # at or above this, warm for the later departure
-LATE_READY = (6, 10)           # ready by 6:10 when battery is high
-WARMUP_MINUTES = 20            # 20 min incl. defrost
-
-
-async def battery_level(api, session: aiohttp.ClientSession, vin: str) -> int | None:
-    url = f"{api.server}/api/1/vehicles/{vin}/vehicle_data?endpoints=charge_state"
+# ---------- car ----------
+async def car_state(api, session: aiohttp.ClientSession, vin: str) -> dict:
+    url = f"{api.server}/api/1/vehicles/{vin}/vehicle_data?endpoints=charge_state%3Bclimate_state"
     headers = {"Authorization": f"Bearer {api._access_token}"}
     async with session.get(url, headers=headers) as r:
         data = await r.json(content_type=None)
-    level = ((data.get("response") or {}).get("charge_state") or {}).get("battery_level")
-    return int(level) if level is not None else None
+    resp = data.get("response") or {}
+    charge, climate = resp.get("charge_state") or {}, resp.get("climate_state") or {}
+    return {
+        "battery": charge.get("battery_level"),
+        "inside_f": c_to_f(climate.get("inside_temp")),
+        "outside_f": c_to_f(climate.get("outside_temp")),
+        "climate_on": climate.get("is_climate_on"),
+    }
+
+
+# ---------- decisions ----------
+def defrost_seconds(w: dict, hour: int) -> int:
+    if not 3 <= hour <= 8:
+        return 0
+    snowy = w["code"] in SNOW_ICE_CODES or w["snow"] > 0
+    if snowy:
+        return 300
+    frost_likely = w["temp"] <= 38 and (w["temp"] - w["dew"]) <= 4
+    if w["temp"] <= 32 or frost_likely:
+        return 180 if w["temp"] < 20 else 120
+    return 0
+
+
+def decide(w: dict, hour: int) -> dict | None:
+    feels = w["feels"]
+    if feels < 20:
+        plan = {"temp_f": 72, "seat": HIGH, "wheel": 3}
+    elif feels < 32:
+        plan = {"temp_f": 70, "seat": MED, "wheel": 1}
+    elif feels < 45:
+        plan = {"temp_f": 70, "seat": LOW, "wheel": 0}
+    elif feels <= 60:
+        plan = {"temp_f": 68, "seat": OFF, "wheel": 0}
+    else:
+        return None
+    plan["defrost_s"] = defrost_seconds(w, hour)
+    return plan
+
+
+# ---------- lead time + self-tuning ----------
+TUNE_FILE = Path(__file__).with_name("tune.json")
+LATE_BATTERY_PCT = 60          # at or above this, warm for the later departure
+EARLY_READY = (5, 40)
+LATE_READY = (6, 10)
+
+
+def load_tune() -> dict:
+    try:
+        return json.loads(TUNE_FILE.read_text())
+    except Exception:
+        return {"offset_min": 0, "history": []}
+
+
+def base_lead_minutes(cabin_f: float) -> int:
+    if cabin_f >= 50:
+        return 10
+    if cabin_f >= 40:
+        return 15
+    if cabin_f >= 32:
+        return 20
+    if cabin_f >= 20:
+        return 25
+    return 30
+
+
+def save_tune(tune: dict) -> None:
+    tune["history"] = tune["history"][-40:]
+    TUNE_FILE.write_text(json.dumps(tune, indent=2) + "\n")
+    if not os.environ.get("GITHUB_ACTIONS"):
+        return
+    git = ["git", "-c", "user.name=github-actions", "-c", "user.email=github-actions@users.noreply.github.com"]
+    subprocess.run(git + ["add", str(TUNE_FILE)], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "Warm-up log + tuning"], check=True)
+    subprocess.run(["git", "pull", "-q", "--rebase"], check=True)
+    subprocess.run(["git", "push", "-q"], check=True)
+
+
+# ---------- actions ----------
+async def warm_up(api, car, session, vin, plan: dict) -> None:
+    print(f"Plan: cabin {plan['temp_f']}F, driver seat {plan['seat']}, wheel {plan['wheel']}, defrost {plan['defrost_s']}s")
+    await wake(api, session, vin)
+    await car.handshakeInfotainment()
+    temp_c = f_to_c(plan["temp_f"])
+    print(await car.set_temps(temp_c, temp_c))
+    if plan["defrost_s"]:
+        print("Defrost ON")
+        print(await car.set_preconditioning_max(True, False))
+        await asyncio.sleep(plan["defrost_s"])
+        print("Defrost OFF -> normal climate")
+        print(await car.set_preconditioning_max(False, False))
+    print(await car.auto_conditioning_start())
+    if plan["seat"] != OFF:
+        # Driver seat only - passenger seat is left alone.
+        print(await car.remote_seat_heater_request(FRONT_LEFT, plan["seat"]))
+    if plan["wheel"]:
+        try:
+            print(await car.remote_steering_wheel_heat_level_request(plan["wheel"]))
+        except Exception as e:  # not every car has a heated wheel
+            print("Steering wheel heat not available:", e)
+
+
+async def watch_until(api, session, vin, ready: datetime, target_f: float) -> tuple[datetime | None, float | None]:
+    """Poll the cabin temperature until the ready time; return when it got warm and the final temp."""
+    reached, last = None, None
+    while True:
+        try:
+            st = await car_state(api, session, vin)
+            last = st["inside_f"]
+        except Exception as e:
+            print("Cabin read failed:", e)
+        now = datetime.now(TZ)
+        print(f"{now:%H:%M} cabin {last}F")
+        if reached is None and last is not None and last >= target_f - 2:
+            reached = now
+        if now >= ready:
+            return reached, last
+        await asyncio.sleep(min(120, max(5, (ready - now).total_seconds())))
+
+
+async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
+    await wake(api, session, vin)
+    st = await car_state(api, session, vin)
+    w = await weather(session, "home")
+    print(f"Car: battery {st['battery']}%, cabin {st['inside_f']}F, outside sensor {st['outside_f']}F")
+
+    hm = LATE_READY if (st["battery"] or 0) >= LATE_BATTERY_PCT else EARLY_READY
+    ready = now.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+    cabin = st["inside_f"] if st["inside_f"] is not None else w["temp"]
+    tune = load_tune()
+    lead = base_lead_minutes(cabin) + int(tune.get("offset_min", 0))
+    if defrost_seconds(w, now.hour) >= 300:
+        lead += 5  # snow/ice: extra time for the longer defrost
+    lead = max(8, min(45, lead))
+    start = ready - timedelta(minutes=lead)
+    print(f"Ready by {ready:%H:%M} (battery rule), lead {lead} min (cabin {cabin}F, tune offset {tune.get('offset_min', 0)}) -> start {start:%H:%M}")
+
+    wait_s = (start - datetime.now(TZ)).total_seconds()
+    if wait_s > 0:
+        await asyncio.sleep(wait_s)
+
+    w = await weather(session, "home")
+    plan = decide(w, datetime.now(TZ).hour)
+    if plan is None:
+        print("Warm enough outside - nothing to do.")
+        return
+    started = datetime.now(TZ)
+    await warm_up(api, car, session, vin, plan)
+
+    reached, final = await watch_until(api, session, vin, ready, plan["temp_f"])
+    offset = int(tune.get("offset_min", 0))
+    if reached is None or reached > ready:
+        offset = min(20, offset + 3)
+        verdict = "late - starting 3 min earlier next time"
+    elif (ready - reached) >= timedelta(minutes=8):
+        offset = max(-10, offset - 2)
+        verdict = "early - starting 2 min later next time"
+    else:
+        verdict = "on time"
+    print(f"Cabin {final}F at {ready:%H:%M}; warm at {reached:%H:%M}" if reached else f"Cabin {final}F at {ready:%H:%M}; never reached target")
+    print("Tuning:", verdict)
+    tune["offset_min"] = offset
+    tune["history"].append({
+        "date": started.date().isoformat(), "start": f"{started:%H:%M}", "ready": f"{ready:%H:%M}",
+        "battery": st["battery"], "cabin_start_f": st["inside_f"], "outside_f": w["temp"], "feels_f": w["feels"],
+        "defrost_s": plan["defrost_s"], "warm_at": f"{reached:%H:%M}" if reached else None,
+        "cabin_ready_f": final, "verdict": verdict,
+    })
+    save_tune(tune)
 
 
 async def main() -> None:
@@ -149,63 +320,31 @@ async def main() -> None:
         return
 
     async with aiohttp.ClientSession() as session:
-        api = car = vin = None
-        if mode != "dry-run":
-            api = await make_client(session)
-            vin = await find_vin(api)
-            car = api.vehicles.createSigned(vin)
+        if mode == "dry-run":
+            w = await weather(session, place)
+            plan = decide(w, now.hour)
+            print("Plan:", plan, "| lead at this temp:", base_lead_minutes(w["temp"]), "min (before tuning)")
+            return
+
+        api = await make_client(session)
+        vin = await find_vin(api)
+        car = api.vehicles.createSigned(vin)
 
         if mode == "battery":
             await wake(api, session, vin)
-            print(f"Battery: {await battery_level(api, session, vin)}%")
+            print(await car_state(api, session, vin))
             return
-
-        # Scheduled mornings: battery >= 60% means I can leave later, so warm for 6:10.
-        if scheduled and api is not None:
-            await wake(api, session, vin)
-            level = await battery_level(api, session, vin)
-            print(f"Battery: {level}%")
-            if level is not None and level >= LATE_BATTERY_PCT:
-                start = now.replace(hour=LATE_READY[0], minute=LATE_READY[1], second=0, microsecond=0)
-                start = start - timedelta(minutes=WARMUP_MINUTES)
-                wait_s = (start - datetime.now(TZ)).total_seconds()
-                if wait_s > 0:
-                    print(f"Battery high - waiting until {start:%H:%M} to be warm by 6:10.")
-                    await asyncio.sleep(wait_s)
-            else:
-                print("Battery below 60% - warming now to be ready by 5:40.")
-
-        now = datetime.now(TZ)
+        if scheduled:
+            await scheduled_morning(api, car, session, vin, now)
+            return
         if mode == "test":
-            plan = {"temp_f": 70, "seat": OFF, "defrost_s": 0}
+            plan = {"temp_f": 70, "seat": OFF, "wheel": 0, "defrost_s": 0}
         else:
-            plan = decide(await feels_like(session, place), now.hour)
-        if plan is None:
-            print("Warm enough outside - nothing to do.")
-            return
-        print(f"Plan: cabin {plan['temp_f']}F, seats level {plan['seat']}, defrost {plan['defrost_s']}s")
-        if mode == "dry-run":
-            print("Dry run - no commands sent.")
-            return
-
-        print("Waking the car...")
-        await wake(api, session, vin)
-        await car.handshakeInfotainment()
-
-        temp_c = f_to_c(plan["temp_f"])
-        print(await car.set_temps(temp_c, temp_c))
-
-        if plan["defrost_s"]:
-            print("Defrost ON")
-            print(await car.set_preconditioning_max(True, False))
-            await asyncio.sleep(plan["defrost_s"])
-            print("Defrost OFF -> normal climate")
-            print(await car.set_preconditioning_max(False, False))
-
-        print(await car.auto_conditioning_start())
-        if plan["seat"] != OFF:
-            # Driver seat only - passenger seat is left alone.
-            print(await car.remote_seat_heater_request(FRONT_LEFT, plan["seat"]))
+            plan = decide(await weather(session, place), now.hour)
+            if plan is None:
+                print("Warm enough outside - nothing to do.")
+                return
+        await warm_up(api, car, session, vin, plan)
         print("Done.")
 
 

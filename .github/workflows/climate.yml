@@ -25,10 +25,13 @@ on:
   # body {"event_type":"warmup","client_payload":{"place":"home"}}
   repository_dispatch:
     types: [warmup]
-  # Weekdays, aiming to start ~5:20 AM Boston time so the car is warm by 5:40.
+  # Weekdays 5:00 AM Boston: the script then waits and starts the heat just in time.
   # Two UTC times cover EST and EDT; the script skips whichever one isn't 5 AM local.
   schedule:
-    - cron: "20 9,10 * * 1-5"
+    - cron: "0 9,10 * * 1-5"
+
+permissions:
+  contents: write
 
 concurrency:
   group: tesla
@@ -37,7 +40,7 @@ concurrency:
 jobs:
   warmup:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
