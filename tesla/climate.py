@@ -86,6 +86,9 @@ async def main() -> None:
     place = os.environ.get("PLACE", "home").strip() or "home"
     now = datetime.now(TZ)
     print(f"Mode: {mode} | place: {place} | time: {now:%a %Y-%m-%d %H:%M} Boston")
+    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and now.hour != 5:
+        print("Scheduled run outside the 5 AM Boston window (daylight-saving twin) - skipping.")
+        return
 
     async with aiohttp.ClientSession() as session:
         if mode == "test":
