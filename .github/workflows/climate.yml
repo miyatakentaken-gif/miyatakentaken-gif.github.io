@@ -24,10 +24,10 @@ on:
   # body {"event_type":"warmup","client_payload":{"place":"home"}}
   repository_dispatch:
     types: [warmup]
-  # Weekdays, aiming to start ~5:10 AM Boston time so the car is warm by 5:40.
+  # Weekdays, aiming to start ~5:20 AM Boston time so the car is warm by 5:40.
   # Two UTC times cover EST and EDT; the script skips whichever one isn't 5 AM local.
   schedule:
-    - cron: "10 9,10 * * 1-5"
+    - cron: "20 9,10 * * 1-5"
 
 concurrency:
   group: tesla
