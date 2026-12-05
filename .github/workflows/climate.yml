@@ -12,6 +12,7 @@ on:
           - auto
           - dry-run
           - test
+          - battery
       place:
         description: "Where the car is (for the weather lookup)"
         required: true
@@ -36,7 +37,7 @@ concurrency:
 jobs:
   warmup:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

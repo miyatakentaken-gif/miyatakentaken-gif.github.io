@@ -13,7 +13,7 @@ test (just turn climate on at 70F so you can check the car responds).
 """
 import asyncio
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -81,16 +81,58 @@ def decide(feels: float, hour: int) -> dict | None:
     return plan
 
 
+LATE_BATTERY_PCT = 60          # at or above this, warm for the later departure
+LATE_READY = (6, 10)           # ready by 6:10 when battery is high
+WARMUP_MINUTES = 20            # 20 min incl. defrost
+
+
+async def battery_level(api, session: aiohttp.ClientSession, vin: str) -> int | None:
+    url = f"{api.server}/api/1/vehicles/{vin}/vehicle_data?endpoints=charge_state"
+    headers = {"Authorization": f"Bearer {api._access_token}"}
+    async with session.get(url, headers=headers) as r:
+        data = await r.json(content_type=None)
+    level = ((data.get("response") or {}).get("charge_state") or {}).get("battery_level")
+    return int(level) if level is not None else None
+
+
 async def main() -> None:
     mode = os.environ.get("MODE", "auto").strip() or "auto"
     place = os.environ.get("PLACE", "home").strip() or "home"
+    scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
     now = datetime.now(TZ)
     print(f"Mode: {mode} | place: {place} | time: {now:%a %Y-%m-%d %H:%M} Boston")
-    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and now.hour != 5:
+    if scheduled and now.hour != 5:
         print("Scheduled run outside the 5 AM Boston window (daylight-saving twin) - skipping.")
         return
 
     async with aiohttp.ClientSession() as session:
+        api = car = vin = None
+        if mode != "dry-run":
+            api = await make_client(session)
+            vin = await find_vin(api)
+            car = api.vehicles.createSigned(vin)
+
+        if mode == "battery":
+            await wake(api, session, vin)
+            print(f"Battery: {await battery_level(api, session, vin)}%")
+            return
+
+        # Scheduled mornings: battery >= 60% means I can leave later, so warm for 6:10.
+        if scheduled and api is not None:
+            await wake(api, session, vin)
+            level = await battery_level(api, session, vin)
+            print(f"Battery: {level}%")
+            if level is not None and level >= LATE_BATTERY_PCT:
+                start = now.replace(hour=LATE_READY[0], minute=LATE_READY[1], second=0, microsecond=0)
+                start = start - timedelta(minutes=WARMUP_MINUTES)
+                wait_s = (start - datetime.now(TZ)).total_seconds()
+                if wait_s > 0:
+                    print(f"Battery high - waiting until {start:%H:%M} to be warm by 6:10.")
+                    await asyncio.sleep(wait_s)
+            else:
+                print("Battery below 60% - warming now to be ready by 5:40.")
+
+        now = datetime.now(TZ)
         if mode == "test":
             plan = {"temp_f": 70, "seat": OFF, "defrost_s": 0}
         else:
@@ -102,10 +144,6 @@ async def main() -> None:
         if mode == "dry-run":
             print("Dry run - no commands sent.")
             return
-
-        api = await make_client(session)
-        vin = await find_vin(api)
-        car = api.vehicles.createSigned(vin)
 
         print("Waking the car...")
         await wake(api, session, vin)
