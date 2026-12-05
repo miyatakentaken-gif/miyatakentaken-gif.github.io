@@ -1,9 +1,9 @@
 """Warm up the Tesla based on the outdoor feels-like temperature.
 
 Tiers (feels-like, deg F):
-  < 20    morning: defrost 3 min | 72F | front seats HIGH
-  20-32   morning: defrost 2 min | 70F | front seats MED
-  32-45   70F | front seats LOW
+  < 20    morning: defrost 3 min | 72F | driver seat HIGH
+  20-32   morning: defrost 2 min | 70F | driver seat MED
+  32-45   70F | driver seat LOW
   45-60   68F
   > 60    do nothing (hot-weather rules not set yet)
 "Morning" = 3:00-8:59 AM Boston time. Defrost only runs in the morning.
@@ -120,8 +120,8 @@ async def main() -> None:
 
         print(await car.auto_conditioning_start())
         if plan["seat"] != OFF:
-            for seat in (FRONT_LEFT, FRONT_RIGHT):
-                print(await car.remote_seat_heater_request(seat, plan["seat"]))
+            # Driver seat only - passenger seat is left alone.
+            print(await car.remote_seat_heater_request(FRONT_LEFT, plan["seat"]))
         print("Done.")
 
 
