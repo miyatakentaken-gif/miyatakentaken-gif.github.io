@@ -29,6 +29,24 @@ FRONT_LEFT, FRONT_RIGHT = 0, 1
 OFF, LOW, MED, HIGH = 0, 1, 2, 3
 
 
+async def wake(api, session: aiohttp.ClientSession, vin: str, timeout: int = 90) -> None:
+    """Wake the car and wait until it is online (sends a JSON body, which Tesla requires)."""
+    base = f"{api.server}/api/1/vehicles/{vin}"
+    headers = {"Authorization": f"Bearer {api._access_token}", "Content-Type": "application/json"}
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        async with session.post(f"{base}/wake_up", json={}, headers=headers) as r:
+            data = await r.json(content_type=None)
+        state = (data.get("response") or {}).get("state")
+        print("Car state:", state or data.get("error"))
+        if state == "online":
+            return
+        if loop.time() > deadline:
+            raise SystemExit("Car did not wake up in time.")
+        await asyncio.sleep(5)
+
+
 def f_to_c(f: float) -> float:
     return round((f - 32) * 5 / 9, 1)
 
@@ -87,7 +105,7 @@ async def main() -> None:
         car = api.vehicles.createSigned(vin)
 
         print("Waking the car...")
-        await car.wake_up(wait=True, timeout=90)
+        await wake(api, session, vin)
         await car.handshakeInfotainment()
 
         temp_c = f_to_c(plan["temp_f"])
