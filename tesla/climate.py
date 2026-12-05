@@ -13,7 +13,7 @@ test (just turn climate on at 70F so you can check the car responds).
 """
 import asyncio
 import os
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import aiohttp
@@ -27,6 +27,44 @@ PLACES = {
 }
 FRONT_LEFT, FRONT_RIGHT = 0, 1
 OFF, LOW, MED, HIGH = 0, 1, 2, 3
+
+
+def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
+    """n-th given weekday of a month (n=-1 for the last one). Monday=0."""
+    if n > 0:
+        d = date(year, month, 1)
+        d += timedelta(days=(weekday - d.weekday()) % 7)
+        return d + timedelta(weeks=n - 1)
+    d = date(year, month + 1, 1) - timedelta(days=1) if month < 12 else date(year, 12, 31)
+    return d - timedelta(days=(d.weekday() - weekday) % 7)
+
+
+def _observed(d: date) -> date:
+    if d.weekday() == 5:
+        return d - timedelta(days=1)
+    if d.weekday() == 6:
+        return d + timedelta(days=1)
+    return d
+
+
+# Extra days off to skip (YYYY-MM-DD), e.g. PTO or company holidays.
+EXTRA_SKIP_DATES: set[str] = set()
+
+
+def holiday_name(d: date) -> str | None:
+    y = d.year
+    days = {
+        _observed(date(y, 1, 1)): "New Year's Day",
+        _observed(date(y + 1, 1, 1)): "New Year's Day",
+        _nth_weekday(y, 5, 0, -1): "Memorial Day",
+        _observed(date(y, 7, 4)): "Independence Day",
+        _nth_weekday(y, 9, 0, 1): "Labor Day",
+        _nth_weekday(y, 11, 3, 4): "Thanksgiving",
+        _observed(date(y, 12, 25)): "Christmas",
+    }
+    if d.isoformat() in EXTRA_SKIP_DATES:
+        return "day off"
+    return days.get(d)
 
 
 async def wake(api, session: aiohttp.ClientSession, vin: str, timeout: int = 90) -> None:
@@ -103,6 +141,9 @@ async def main() -> None:
     print(f"Mode: {mode} | place: {place} | time: {now:%a %Y-%m-%d %H:%M} Boston")
     if scheduled and now.hour != 5:
         print("Scheduled run outside the 5 AM Boston window (daylight-saving twin) - skipping.")
+        return
+    if scheduled and holiday_name(now.date()):
+        print(f"Holiday ({holiday_name(now.date())}) - no warm-up today.")
         return
 
     async with aiohttp.ClientSession() as session:
