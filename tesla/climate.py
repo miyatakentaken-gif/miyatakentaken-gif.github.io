@@ -62,6 +62,8 @@ def holiday_name(d: date) -> str | None:
         _nth_weekday(y, 11, 3, 4): "Thanksgiving",
         _observed(date(y, 12, 25)): "Christmas",
     }
+    # Second Christmas day off: Christmas Eve (only matters when it's a weekday).
+    days.setdefault(date(y, 12, 24), "Christmas Eve")
     if d.isoformat() in EXTRA_SKIP_DATES:
         return "day off"
     return days.get(d)
