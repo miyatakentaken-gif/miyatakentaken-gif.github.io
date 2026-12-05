@@ -1,5 +1,7 @@
 name: Exchange Tesla code
 
+# Bare-bones on purpose: no Python setup, so the code reaches Tesla within
+# seconds of the run starting (Tesla sign-in codes expire very quickly).
 on:
   workflow_dispatch:
     inputs:
@@ -8,25 +10,34 @@ on:
         required: true
         type: string
 
-concurrency:
-  group: tesla
-  cancel-in-progress: false
-
 jobs:
   exchange:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-          cache: pip
-      - run: pip install -r requirements.txt
-      - name: Save refresh token
-        working-directory: tesla
+      - name: Exchange code for refresh token
         env:
           GH_TOKEN: ${{ secrets.GH_PAT }}
-          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
-          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
-          TESLA_AUTH_CODE: ${{ inputs.code }}
-        run: python setup_steps.py exchange
+          CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
+          CODE: ${{ inputs.code }}
+          REDIRECT: https://${{ github.repository_owner }}.github.io/callback.html
+        run: |
+          set -euo pipefail
+          for url in https://fleet-auth.prd.vn.cloud.tesla.com/oauth2/v3/token https://auth.tesla.com/oauth2/v3/token; do
+            resp=$(curl -sS -X POST "$url" \
+              --data-urlencode grant_type=authorization_code \
+              --data-urlencode "client_id=$CLIENT_ID" \
+              --data-urlencode "client_secret=$CLIENT_SECRET" \
+              --data-urlencode "code=$CODE" \
+              --data-urlencode audience=https://fleet-api.prd.na.vn.cloud.tesla.com \
+              --data-urlencode "redirect_uri=$REDIRECT")
+            rt=$(printf '%s' "$resp" | jq -r '.refresh_token // empty')
+            if [ -n "$rt" ]; then
+              printf '%s' "$rt" | gh secret set TESLA_REFRESH_TOKEN --repo "$GITHUB_REPOSITORY"
+              echo "Saved refresh token via $url (scopes: $(printf '%s' "$resp" | jq -r '.scope // "?"'))"
+              exit 0
+            fi
+            echo "$url -> $(printf '%s' "$resp" | jq -r '(.error // "?") + " - " + (.error_description // "")')"
+          done
+          echo "Tesla refused the code. Get a fresh one and run again immediately."
+          exit 1
