@@ -79,17 +79,35 @@ def holiday_name(d: date) -> str | None:
     return days.get(d)
 
 
-async def wake(api, session: aiohttp.ClientSession, vin: str, timeout: int = 90) -> None:
-    """Wake the car and wait until it is online (sends a JSON body, which Tesla requires)."""
+async def wake(api, session: aiohttp.ClientSession, vin: str, timeout: int = 150) -> None:
+    """Wake the car and wait until it is online.
+
+    Tolerates empty / non-JSON replies and an expired access token (refreshes it),
+    which happened when the car had gone back to deep sleep.
+    """
     base = f"{api.server}/api/1/vehicles/{vin}"
-    headers = {"Authorization": f"Bearer {api._access_token}", "Content-Type": "application/json"}
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
     while True:
-        async with session.post(f"{base}/wake_up", json={}, headers=headers) as r:
-            data = await r.json(content_type=None)
-        state = (data.get("response") or {}).get("state")
-        print("Car state:", state or data.get("error"))
+        headers = {"Authorization": f"Bearer {api._access_token}", "Content-Type": "application/json"}
+        state, note = None, ""
+        try:
+            async with session.post(f"{base}/wake_up", json={}, headers=headers) as r:
+                status = r.status
+                text = await r.text()
+            if status == 401:
+                note = "token expired - refreshing"
+                await api.refresh_access_token()
+            else:
+                try:
+                    data = json.loads(text) if text.strip() else {}
+                except ValueError:
+                    data = {}
+                state = (data.get("response") or {}).get("state")
+                note = state or data.get("error") or f"HTTP {status}, empty reply"
+        except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+            note = f"network error: {e}"
+        print("Car state:", note)
         if state == "online":
             return
         if loop.time() > deadline:
