@@ -2,7 +2,7 @@
 
 Rules:
   * Around 3:00 PM read the car's location and cabin temperature. If the car is
-    within 1 mile of work, start heating so it is warm at 3:30.
+    within 1 mile of work, start heating so it is warm at 3:32.
   * 3:40 - still at work means overtime: turn the climate off.
   * 4:00 - still at work: start heating again.
   * Car not at work at the first check (day off, left early): do nothing.
@@ -34,7 +34,7 @@ from common import find_vin, make_client
 WORK_ADDRESS = "25 John Rd, Canton, MA 02021"
 WORK_FALLBACK = (42.1720, -71.0910)  # used only if the address lookup fails
 RADIUS_MILES = 1.0
-READY = (15, 30)
+READY = (15, 32)
 OVERTIME_CHECK = (15, 40)
 RECHECK = (16, 0)
 
@@ -124,7 +124,7 @@ async def main() -> None:
             await at_work(api, session, vin, work)
             return
 
-        # 1) Decide when to start so the cabin is warm at 3:30.
+        # 1) Decide when to start so the cabin is warm at 3:32.
         if not await at_work(api, session, vin, work):
             print("Car is not at work - no after-work warm-up today.")
             return
