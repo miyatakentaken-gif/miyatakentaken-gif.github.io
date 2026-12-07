@@ -1,0 +1,42 @@
+name: Tesla after-work warm-up
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "auto = run the after-work logic now, where = just print the car's distance from work"
+        required: true
+        default: where
+        type: choice
+        options:
+          - where
+          - auto
+  # Weekdays 3:00 PM Boston (two UTC times cover EST/EDT; the script skips the wrong one).
+  schedule:
+    - cron: "0 19,20 * * 1-5"
+
+concurrency:
+  group: tesla
+  cancel-in-progress: false
+
+jobs:
+  afternoon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: After-work warm-up
+        working-directory: tesla
+        env:
+          MODE: ${{ inputs.mode || 'auto' }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
+          TESLA_REFRESH_TOKEN: ${{ secrets.TESLA_REFRESH_TOKEN }}
+          TESLA_PRIVATE_KEY: ${{ secrets.TESLA_PRIVATE_KEY }}
+        run: python afternoon.py

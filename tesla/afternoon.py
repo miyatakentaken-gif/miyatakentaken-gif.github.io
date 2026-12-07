@@ -1,0 +1,170 @@
+"""After-work warm-up (weekdays, no defrost).
+
+Rules:
+  * Around 3:00 PM read the car's location and cabin temperature. If the car is
+    within 1 mile of work, start heating so it is warm at 3:30.
+  * 3:40 - still at work means overtime: turn the climate off.
+  * 4:00 - still at work: start heating again.
+  * Car not at work at the first check (day off, left early): do nothing.
+
+Uses the same comfort tiers as the morning script (cabin temp, driver seat,
+steering wheel), minus defrost. Needs the Vehicle Location scope.
+
+Run modes (MODE env): auto (default), where (print car location + distance).
+"""
+import asyncio
+import math
+import os
+from datetime import datetime, timedelta
+
+import aiohttp
+
+from climate import (
+    TZ,
+    base_lead_minutes,
+    car_state,
+    decide,
+    holiday_name,
+    wake,
+    warm_up,
+    weather,
+)
+from common import find_vin, make_client
+
+WORK_ADDRESS = "25 John Rd, Canton, MA 02021"
+WORK_FALLBACK = (42.1720, -71.0910)  # used only if the address lookup fails
+RADIUS_MILES = 1.0
+READY = (15, 30)
+OVERTIME_CHECK = (15, 40)
+RECHECK = (16, 0)
+
+
+def miles_between(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1, lat2, lon2 = map(math.radians, (*a, *b))
+    h = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lon2 - lon1) / 2) ** 2
+    return 3958.8 * 2 * math.asin(math.sqrt(h))
+
+
+async def work_coords(session: aiohttp.ClientSession) -> tuple[float, float]:
+    try:
+        async with session.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": WORK_ADDRESS, "format": "json", "limit": 1},
+            headers={"User-Agent": "personal-tesla-climate/1.0"},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as r:
+            hits = await r.json(content_type=None)
+        if hits:
+            return float(hits[0]["lat"]), float(hits[0]["lon"])
+    except Exception as e:
+        print("Address lookup failed, using fallback:", e)
+    return WORK_FALLBACK
+
+
+async def car_location(api, session: aiohttp.ClientSession, vin: str) -> tuple[float, float] | None:
+    url = f"{api.server}/api/1/vehicles/{vin}/vehicle_data?endpoints=location_data%3Bdrive_state"
+    headers = {"Authorization": f"Bearer {api._access_token}"}
+    async with session.get(url, headers=headers) as r:
+        data = await r.json(content_type=None)
+    drive = (data.get("response") or {}).get("drive_state") or {}
+    lat, lon = drive.get("latitude"), drive.get("longitude")
+    if lat is None or lon is None:
+        print("No location in reply (is the Vehicle Location scope granted?):", data.get("error", ""))
+        return None
+    return float(lat), float(lon)
+
+
+async def at_work(api, session, vin, work) -> bool:
+    await wake(api, session, vin)
+    loc = await car_location(api, session, vin)
+    if loc is None:
+        return False
+    dist = miles_between(loc, work)
+    print(f"{datetime.now(TZ):%H:%M} car is {dist:.2f} mi from work")
+    return dist <= RADIUS_MILES
+
+
+def today_at(hm: tuple[int, int]) -> datetime:
+    return datetime.now(TZ).replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
+
+
+async def sleep_until(when: datetime) -> None:
+    wait = (when - datetime.now(TZ)).total_seconds()
+    if wait > 0:
+        await asyncio.sleep(wait)
+
+
+def no_defrost_plan(w: dict) -> dict | None:
+    plan = decide(w, 15)  # 3 PM is outside the defrost window anyway
+    if plan:
+        plan["defrost_s"] = 0
+    return plan
+
+
+async def main() -> None:
+    mode = os.environ.get("MODE", "auto").strip() or "auto"
+    scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
+    now = datetime.now(TZ)
+    print(f"Afternoon | mode {mode} | {now:%a %Y-%m-%d %H:%M} Boston")
+    if scheduled and now.hour != 15:
+        print("Outside the 3 PM Boston window (daylight-saving twin) - skipping.")
+        return
+    if holiday_name(now.date()):
+        print(f"Holiday ({holiday_name(now.date())}) - nothing today.")
+        return
+
+    async with aiohttp.ClientSession() as session:
+        work = await work_coords(session)
+        print(f"Work at {work[0]:.5f}, {work[1]:.5f}")
+        api = await make_client(session)
+        vin = await find_vin(api)
+        car = api.vehicles.createSigned(vin)
+
+        if mode == "where":
+            await at_work(api, session, vin, work)
+            return
+
+        # 1) Decide when to start so the cabin is warm at 3:30.
+        if not await at_work(api, session, vin, work):
+            print("Car is not at work - no after-work warm-up today.")
+            return
+        st = await car_state(api, session, vin)
+        w = await weather(session, "work")
+        cabin = st["inside_f"] if st["inside_f"] is not None else w["temp"]
+        lead = base_lead_minutes(cabin)
+        start = today_at(READY) - timedelta(minutes=lead)
+        print(f"Cabin {cabin}F -> lead {lead} min -> start {start:%H:%M}")
+        await sleep_until(start)
+
+        # Re-check right before starting, in case I left early.
+        if not await at_work(api, session, vin, work):
+            print("Left work before start time - skipping.")
+            return
+        plan = no_defrost_plan(await weather(session, "work"))
+        if plan is None:
+            print("Warm enough outside - nothing to do.")
+            return
+        await warm_up(api, car, session, vin, plan)
+
+        # 2) 3:40 - still at work means overtime: turn it off.
+        await sleep_until(today_at(OVERTIME_CHECK))
+        if not await at_work(api, session, vin, work):
+            print("Left on time - done.")
+            return
+        print("Still at work at 3:40 (overtime) - climate OFF.")
+        print(await car.auto_conditioning_stop())
+
+        # 3) 4:00 - still at work: heat again.
+        await sleep_until(today_at(RECHECK))
+        if not await at_work(api, session, vin, work):
+            print("Left between 3:40 and 4:00 - done.")
+            return
+        print("Still at work at 4:00 - heating again.")
+        plan = no_defrost_plan(await weather(session, "work"))
+        if plan:
+            await warm_up(api, car, session, vin, plan)
+        print("Done.")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
