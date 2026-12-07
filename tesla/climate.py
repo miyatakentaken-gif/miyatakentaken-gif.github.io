@@ -4,7 +4,7 @@ Comfort tiers (outdoor feels-like, deg F):
   < 20    72F | driver seat HIGH | steering wheel HIGH
   20-32   70F | driver seat MED  | steering wheel LOW
   32-45   70F | driver seat LOW
-  45-60   68F
+  45-60   70F
   > 60    do nothing (hot-weather rules not set yet)
 
 Defrost (mornings 3:00-8:59 only): when it is at/below freezing, when frost is
@@ -186,7 +186,7 @@ def decide(w: dict, hour: int) -> dict | None:
     elif feels < 45:
         plan = {"temp_f": 70, "seat": LOW, "wheel": 0}
     elif feels <= 60:
-        plan = {"temp_f": 68, "seat": OFF, "wheel": 0}
+        plan = {"temp_f": 70, "seat": OFF, "wheel": 0}
     else:
         return None
     plan["defrost_s"] = defrost_seconds(w, hour)
