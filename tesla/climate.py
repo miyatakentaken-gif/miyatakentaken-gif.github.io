@@ -1,7 +1,7 @@
 """Warm up the Tesla before the morning commute.
 
 Comfort tiers (outdoor feels-like, deg F):
-  < 20    72F | driver seat HIGH | steering wheel HIGH
+  < 20    72F | driver seat MED  | steering wheel HIGH
   20-32   70F | driver seat MED  | steering wheel LOW
   32-45   70F | driver seat LOW
   45-60   70F
@@ -180,7 +180,7 @@ def defrost_seconds(w: dict, hour: int) -> int:
 def decide(w: dict, hour: int) -> dict | None:
     feels = w["feels"]
     if feels < 20:
-        plan = {"temp_f": 72, "seat": HIGH, "wheel": 3}
+        plan = {"temp_f": 72, "seat": MED, "wheel": 3}  # seat capped at MED by request
     elif feels < 32:
         plan = {"temp_f": 70, "seat": MED, "wheel": 1}
     elif feels < 45:
