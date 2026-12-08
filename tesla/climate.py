@@ -2,8 +2,8 @@
 
 Comfort tiers (outdoor feels-like, deg F):
   < 20    72F | driver seat MED  | steering wheel HIGH
-  20-32   70F | driver seat MED  | steering wheel LOW
-  32-45   70F | driver seat LOW  | steering wheel LOW
+  20-32   72F | driver seat MED  | steering wheel LOW
+  32-45   72F | driver seat LOW  | steering wheel LOW
   45-60   70F | steering wheel LOW
   > 60    do nothing (hot-weather rules not set yet)
 
@@ -183,9 +183,9 @@ def decide(w: dict, hour: int) -> dict | None:
     if feels < 20:
         plan = {"temp_f": 72, "seat": MED, "wheel": 3}  # seat capped at MED by request
     elif feels < 32:
-        plan = {"temp_f": 70, "seat": MED, "wheel": 1}
+        plan = {"temp_f": 72, "seat": MED, "wheel": 1}
     elif feels < 45:
-        plan = {"temp_f": 70, "seat": LOW, "wheel": 1}
+        plan = {"temp_f": 72, "seat": LOW, "wheel": 1}
     elif feels <= 60:
         plan = {"temp_f": 70, "seat": OFF, "wheel": 1}
     else:
