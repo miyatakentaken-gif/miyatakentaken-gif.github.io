@@ -30,6 +30,7 @@ from climate import (
     weather,
 )
 from common import find_vin, make_client
+from runlog import already_ran, mark_ran
 
 WORK_ADDRESS = "25 John Rd, Canton, MA 02021"
 WORK_FALLBACK = (42.1720, -71.0910)  # used only if the address lookup fails
@@ -106,12 +107,18 @@ async def main() -> None:
     scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
     now = datetime.now(TZ)
     print(f"Afternoon | mode {mode} | {now:%a %Y-%m-%d %H:%M} Boston")
-    if scheduled and now.hour != 15:
-        print("Outside the 3 PM Boston window (daylight-saving twin) - skipping.")
-        return
     if holiday_name(now.date()):
         print(f"Holiday ({holiday_name(now.date())}) - nothing today.")
         return
+    if scheduled:
+        minutes = now.hour * 60 + now.minute
+        if not (14 * 60 + 30 <= minutes <= 15 * 60 + 25):
+            print("Outside the 2:30-3:25 PM Boston window (daylight-saving twin) - skipping.")
+            return
+        if already_ran("afternoon", now.date()):
+            print("After-work warm-up already handled today - skipping duplicate run.")
+            return
+        mark_ran("afternoon", now.date())
 
     async with aiohttp.ClientSession() as session:
         work = await work_coords(session)

@@ -11,9 +11,12 @@ on:
         options:
           - where
           - auto
-  # Weekdays 3:00 PM Boston (two UTC times cover EST/EDT; the script skips the wrong one).
+  # Weekdays ~2:40 PM Boston (early, because GitHub cron can start late) (two UTC times cover EST/EDT; the script skips the wrong one).
   schedule:
-    - cron: "0 19,20 * * 1-5"
+    - cron: "40 18,19 * * 1-5"
+
+permissions:
+  contents: write
 
 concurrency:
   group: tesla

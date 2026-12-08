@@ -25,10 +25,11 @@ on:
   # body {"event_type":"warmup","client_payload":{"place":"home"}}
   repository_dispatch:
     types: [warmup]
-  # Weekdays 5:00 AM Boston: the script then waits and starts the heat just in time.
+  # Weekdays ~4:40 AM Boston (early, because GitHub cron can start late); the
+  # script waits and starts the heat just in time.
   # Two UTC times cover EST and EDT; the script skips whichever one isn't 5 AM local.
   schedule:
-    - cron: "0 9,10 * * 1-5"
+    - cron: "40 8,9 * * 1-5"
 
 permissions:
   contents: write

@@ -29,6 +29,7 @@ from zoneinfo import ZoneInfo
 import aiohttp
 
 from common import find_vin, make_client
+from runlog import already_ran, mark_ran
 
 TZ = ZoneInfo("America/New_York")
 PLACES = {
@@ -196,7 +197,7 @@ def decide(w: dict, hour: int) -> dict | None:
 # ---------- lead time + self-tuning ----------
 TUNE_FILE = Path(__file__).with_name("tune.json")
 LATE_BATTERY_PCT = 60          # at or above this, warm for the later departure
-EARLY_READY = (5, 40)
+EARLY_READY = (5, 35)
 LATE_READY = (6, 10)
 
 
@@ -330,12 +331,18 @@ async def main() -> None:
     scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
     now = datetime.now(TZ)
     print(f"Mode: {mode} | place: {place} | time: {now:%a %Y-%m-%d %H:%M} Boston")
-    if scheduled and now.hour != 5:
-        print("Scheduled run outside the 5 AM Boston window (daylight-saving twin) - skipping.")
-        return
-    if scheduled and holiday_name(now.date()):
-        print(f"Holiday ({holiday_name(now.date())}) - no warm-up today.")
-        return
+    if scheduled:
+        minutes = now.hour * 60 + now.minute
+        if not (4 * 60 + 30 <= minutes <= 5 * 60 + 50):
+            print("Scheduled run outside the 4:30-5:50 AM Boston window (daylight-saving twin) - skipping.")
+            return
+        if holiday_name(now.date()):
+            print(f"Holiday ({holiday_name(now.date())}) - no warm-up today.")
+            return
+        if already_ran("morning", now.date()):
+            print("Morning warm-up already handled today - skipping duplicate run.")
+            return
+        mark_ran("morning", now.date())
 
     async with aiohttp.ClientSession() as session:
         if mode == "dry-run":
