@@ -271,8 +271,11 @@ async def warm_up(api, car, session, vin, plan: dict) -> None:
         await asyncio.sleep(plan["defrost_s"])
         await send(api, session, vin, "Defrost OFF -> normal climate", car.set_preconditioning_max, False, False)
     await send(api, session, vin, "climate start", car.auto_conditioning_start)
+    if plan["defrost_s"]:
+        # Defrost mode switches every seat/wheel heater to Auto; turn the passenger seat back off.
+        await send(api, session, vin, "passenger seat off", car.remote_seat_heater_request, FRONT_RIGHT, OFF)
     if plan["seat"] != OFF:
-        # Driver seat only - passenger seat is left alone.
+        # Driver seat only.
         await send(api, session, vin, "driver seat", car.remote_seat_heater_request, FRONT_LEFT, plan["seat"])
     if plan["wheel"]:
         try:
