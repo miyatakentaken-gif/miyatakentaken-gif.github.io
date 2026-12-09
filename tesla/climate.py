@@ -133,7 +133,7 @@ async def weather(session: aiohttp.ClientSession, place: str) -> dict:
     url = (
         "https://api.open-meteo.com/v1/forecast"
         f"?latitude={lat}&longitude={lon}&temperature_unit=fahrenheit"
-        "&current=temperature_2m,apparent_temperature,dew_point_2m,weather_code,snowfall,precipitation"
+        "&current=temperature_2m,apparent_temperature,dew_point_2m,relative_humidity_2m,weather_code,snowfall,precipitation"
     )
     async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
         r.raise_for_status()
@@ -144,8 +144,10 @@ async def weather(session: aiohttp.ClientSession, place: str) -> dict:
         "dew": float(cur["dew_point_2m"]),
         "code": int(cur.get("weather_code") or 0),
         "snow": float(cur.get("snowfall") or 0),
+        "rh": float(cur.get("relative_humidity_2m") or 0),
+        "precip": float(cur.get("precipitation") or 0),
     }
-    print(f"Weather at {place}: {w['temp']}F, feels {w['feels']}F, dew point {w['dew']}F, code {w['code']}")
+    print(f"Weather at {place}: {w['temp']}F, feels {w['feels']}F, dew point {w['dew']}F, humidity {w['rh']}%, code {w['code']}")
     return w
 
 
@@ -166,6 +168,10 @@ async def car_state(api, session: aiohttp.ClientSession, vin: str) -> dict:
 
 
 # ---------- decisions ----------
+# fog (45, 48), drizzle (51-57), rain (61-67), showers (80-82)
+FOG_WET_CODES = {45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
+
+
 def defrost_seconds(w: dict, hour: int) -> int:
     if not 3 <= hour <= 8:
         return 0
@@ -175,6 +181,11 @@ def defrost_seconds(w: dict, hour: int) -> int:
     frost_likely = w["temp"] <= 38 and (w["temp"] - w["dew"]) <= 4
     if w["temp"] <= 32 or frost_likely:
         return 180 if w["temp"] < 20 else 120
+    # Morning dew / fog / mist: wet glass blocks the FSD cameras.
+    foggy = w["code"] in FOG_WET_CODES
+    damp = w.get("rh", 0) >= 85 or (w["temp"] - w["dew"]) <= 5 or w.get("precip", 0) > 0
+    if foggy or damp:
+        return 120
     return 0
 
 
