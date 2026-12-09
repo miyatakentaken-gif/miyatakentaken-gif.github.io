@@ -177,10 +177,10 @@ def defrost_seconds(w: dict, hour: int) -> int:
         return 0
     snowy = w["code"] in SNOW_ICE_CODES or w["snow"] > 0
     if snowy:
-        return 300
+        return 180
     frost_likely = w["temp"] <= 38 and (w["temp"] - w["dew"]) <= 4
     if w["temp"] <= 32 or frost_likely:
-        return 180 if w["temp"] < 20 else 120
+        return 180
     # Morning dew / fog / mist: wet glass blocks the FSD cameras.
     foggy = w["code"] in FOG_WET_CODES
     damp = w.get("rh", 0) >= 85 or (w["temp"] - w["dew"]) <= 5 or w.get("precip", 0) > 0
