@@ -110,10 +110,26 @@ async def wake(api, session: aiohttp.ClientSession, vin: str, timeout: int = 150
             note = f"network error: {e}"
         print("Car state:", note)
         if state == "online":
+            await asyncio.sleep(4)  # let it settle; commands sent instantly can still bounce as offline
             return
         if loop.time() > deadline:
             raise SystemExit("Car did not wake up in time.")
-        await asyncio.sleep(5)
+        # back off harder when Tesla rate-limits us (HTTP 429)
+        await asyncio.sleep(15 if "429" in note else 5)
+
+
+async def send(api, session, vin, label, fn, *args, tries: int = 4):
+    """Send one command; if the car drops back to 'offline', wake it and retry."""
+    for i in range(1, tries + 1):
+        try:
+            res = await fn(*args)
+            print(label, "->", res)
+            return res
+        except Exception as e:
+            if i == tries:
+                raise
+            print(f"{label} failed ({type(e).__name__}: {e}) - waking and retrying ({i}/{tries - 1})")
+            await wake(api, session, vin)
 
 
 def f_to_c(f: float) -> float:
@@ -247,22 +263,20 @@ def save_tune(tune: dict) -> None:
 async def warm_up(api, car, session, vin, plan: dict) -> None:
     print(f"Plan: cabin {plan['temp_f']}F, driver seat {plan['seat']}, wheel {plan['wheel']}, defrost {plan['defrost_s']}s")
     await wake(api, session, vin)
-    await car.handshakeInfotainment()
+    await send(api, session, vin, "handshake", car.handshakeInfotainment)
     temp_c = f_to_c(plan["temp_f"])
-    print(await car.set_temps(temp_c, temp_c))
+    await send(api, session, vin, "set_temps", car.set_temps, temp_c, temp_c)
     if plan["defrost_s"]:
-        print("Defrost ON")
-        print(await car.set_preconditioning_max(True, False))
+        await send(api, session, vin, "Defrost ON", car.set_preconditioning_max, True, False)
         await asyncio.sleep(plan["defrost_s"])
-        print("Defrost OFF -> normal climate")
-        print(await car.set_preconditioning_max(False, False))
-    print(await car.auto_conditioning_start())
+        await send(api, session, vin, "Defrost OFF -> normal climate", car.set_preconditioning_max, False, False)
+    await send(api, session, vin, "climate start", car.auto_conditioning_start)
     if plan["seat"] != OFF:
         # Driver seat only - passenger seat is left alone.
-        print(await car.remote_seat_heater_request(FRONT_LEFT, plan["seat"]))
+        await send(api, session, vin, "driver seat", car.remote_seat_heater_request, FRONT_LEFT, plan["seat"])
     if plan["wheel"]:
         try:
-            print(await car.remote_steering_wheel_heat_level_request(plan["wheel"]))
+            await send(api, session, vin, "wheel", car.remote_steering_wheel_heat_level_request, plan["wheel"])
         except Exception as e:  # not every car has a heated wheel
             print("Steering wheel heat not available:", e)
 
