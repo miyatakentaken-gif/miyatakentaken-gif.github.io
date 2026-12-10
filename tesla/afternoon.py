@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 import aiohttp
 
 from climate import (
+    OFF,
     TZ,
     base_lead_minutes,
     car_state,
@@ -95,11 +96,26 @@ async def sleep_until(when: datetime) -> None:
         await asyncio.sleep(wait)
 
 
-def no_defrost_plan(w: dict) -> dict | None:
+def no_defrost_plan(w: dict, cabin_f: float | None = None) -> dict | None:
+    """Afternoon plan. The car sits in the sun all day, so go by the cabin, not just the weather."""
+    if cabin_f is not None and cabin_f >= 65:
+        print(f"Cabin already {cabin_f}F (sun) - no warm-up needed.")
+        return None
     plan = decide(w, 15)  # 3 PM is outside the defrost window anyway
     if plan:
         plan["defrost_s"] = 0
+        if cabin_f is not None and cabin_f >= 55:
+            # mild cabin: just air at 70F, no seat/wheel heat
+            plan.update(temp_f=70, seat=OFF, wheel=0)
     return plan
+
+
+async def cabin_now(api, session, vin) -> float | None:
+    try:
+        return (await car_state(api, session, vin))["inside_f"]
+    except Exception as e:
+        print("Cabin read failed:", e)
+        return None
 
 
 async def main() -> None:
@@ -147,9 +163,9 @@ async def main() -> None:
         if not await at_work(api, session, vin, work):
             print("Left work before start time - skipping.")
             return
-        plan = no_defrost_plan(await weather(session, "work"))
+        plan = no_defrost_plan(await weather(session, "work"), await cabin_now(api, session, vin))
         if plan is None:
-            print("Warm enough outside - nothing to do.")
+            print("Warm enough - nothing to do.")
             return
         await warm_up(api, car, session, vin, plan)
 
@@ -167,7 +183,7 @@ async def main() -> None:
             print("Left between 3:40 and 4:00 - done.")
             return
         print("Still at work at 4:00 - heating again.")
-        plan = no_defrost_plan(await weather(session, "work"))
+        plan = no_defrost_plan(await weather(session, "work"), await cabin_now(api, session, vin))
         if plan:
             await warm_up(api, car, session, vin, plan)
         print("Done.")
