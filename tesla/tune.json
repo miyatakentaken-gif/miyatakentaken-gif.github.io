@@ -1,4 +1,18 @@
 {
   "offset_min": 0,
-  "history": []
+  "history": [
+    {
+      "date": "2026-12-10",
+      "start": "05:27",
+      "ready": "05:35",
+      "battery": 39,
+      "cabin_start_f": 38.1,
+      "outside_f": 28.6,
+      "feels_f": 23.1,
+      "defrost_s": 180,
+      "warm_at": "05:32",
+      "cabin_ready_f": 71.6,
+      "verdict": "on time"
+    }
+  ]
 }
