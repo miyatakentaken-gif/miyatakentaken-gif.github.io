@@ -1,0 +1,39 @@
+name: Tesla seat heater
+
+on:
+  workflow_dispatch:
+    inputs:
+      seat:
+        description: "0 driver, 1 passenger, 2 rear left, 4 rear middle, 5 rear right"
+        required: true
+        default: "5"
+      level:
+        description: "0 off, 1 low, 2 medium, 3 high"
+        required: true
+        default: "3"
+
+permissions:
+  contents: read
+
+jobs:
+  seat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Seat heater
+        working-directory: tesla
+        env:
+          SEAT: ${{ inputs.seat }}
+          LEVEL: ${{ inputs.level }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
+          TESLA_REFRESH_TOKEN: ${{ secrets.TESLA_REFRESH_TOKEN }}
+          TESLA_PRIVATE_KEY: ${{ secrets.TESLA_PRIVATE_KEY }}
+        run: python seat.py
