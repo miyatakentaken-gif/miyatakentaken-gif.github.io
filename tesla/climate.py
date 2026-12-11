@@ -336,9 +336,12 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
     if reached is None or reached > ready:
         offset = min(20, offset + 3)
         verdict = "late - starting 3 min earlier next time"
-    elif (ready - reached) >= timedelta(minutes=8):
-        offset = max(-10, offset - 2)
-        verdict = "early - starting 2 min later next time"
+    elif (ready - reached) >= timedelta(minutes=6):
+        # aim for "warm ~3 min before ready": shift by the whole surplus, not a fixed step
+        early = int((ready - reached).total_seconds() // 60)
+        shift = early - 3
+        offset = max(-15, offset - shift)
+        verdict = f"early by {early} min - starting {shift} min later next time"
     else:
         verdict = "on time"
     print(f"Cabin {final}F at {ready:%H:%M}; warm at {reached:%H:%M}" if reached else f"Cabin {final}F at {ready:%H:%M}; never reached target")
