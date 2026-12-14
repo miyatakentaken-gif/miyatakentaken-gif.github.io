@@ -28,6 +28,7 @@ from climate import (
     holiday_name,
     wake,
     warm_up,
+    wheel_off_when_charging,
     weather,
 )
 from common import find_vin, make_client
@@ -172,7 +173,9 @@ async def main() -> None:
         # 2) 3:40 - still at work means overtime: turn it off.
         await sleep_until(today_at(OVERTIME_CHECK))
         if not await at_work(api, session, vin, work):
-            print("Left on time - done.")
+            print("Left on time.")
+            if plan["wheel"]:
+                await wheel_off_when_charging(api, car, session, vin)
             return
         print("Still at work at 3:40 (overtime) - climate OFF.")
         print(await car.auto_conditioning_stop())
@@ -186,6 +189,8 @@ async def main() -> None:
         plan = no_defrost_plan(await weather(session, "work"), await cabin_now(api, session, vin))
         if plan:
             await warm_up(api, car, session, vin, plan)
+            if plan["wheel"]:
+                await wheel_off_when_charging(api, car, session, vin)
         print("Done.")
 
 

@@ -183,6 +183,38 @@ async def car_state(api, session: aiohttp.ClientSession, vin: str) -> dict:
     }
 
 
+async def wheel_off_when_charging(api, car, session, vin, minutes: int = 150) -> None:
+    """After a warm-up, watch (without waking the car) for charging to start, then turn the wheel heat off."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + minutes * 60
+    print(f"Watching up to {minutes} min for charging to start (then steering wheel heat OFF)")
+    while loop.time() < deadline:
+        await asyncio.sleep(120)
+        headers = {"Authorization": f"Bearer {api._access_token}"}
+        try:
+            async with session.get(f"{api.server}/api/1/vehicles/{vin}", headers=headers) as r:
+                if r.status == 401:
+                    await api.refresh_access_token()
+                    continue
+                state = ((await r.json(content_type=None)).get("response") or {}).get("state")
+            if state != "online":
+                continue  # asleep/offline: don't wake it just to check
+            url = f"{api.server}/api/1/vehicles/{vin}/vehicle_data?endpoints=charge_state"
+            async with session.get(url, headers=headers) as r:
+                charging = (((await r.json(content_type=None)).get("response") or {}).get("charge_state") or {}).get("charging_state")
+        except Exception as e:
+            print("Charge check failed:", e)
+            continue
+        if charging in ("Charging", "Starting"):
+            print(f"{datetime.now(TZ):%H:%M} charging started -> steering wheel heat OFF")
+            try:
+                await send(api, session, vin, "wheel off", car.remote_steering_wheel_heat_level_request, 0)
+            except Exception as e:
+                print("Wheel off failed:", e)
+            return
+    print("No charging seen - stopped watching.")
+
+
 # ---------- decisions ----------
 # fog (45, 48), drizzle (51-57), rain (61-67), showers (80-82)
 FOG_WET_CODES = {45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
@@ -359,6 +391,8 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
         "cabin_ready_f": final, "verdict": verdict,
     })
     save_tune(tune)
+    if plan["wheel"]:
+        await wheel_off_when_charging(api, car, session, vin)
 
 
 async def main() -> None:
