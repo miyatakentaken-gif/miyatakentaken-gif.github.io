@@ -329,11 +329,16 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
         print("Warm enough outside - nothing to do.")
         return
     started = datetime.now(TZ)
+    started_late = (started - start) > timedelta(minutes=3)
+    if started_late:
+        print(f"GitHub started this run late ({started:%H:%M} vs planned {start:%H:%M}) - won't tune on today's result.")
     await warm_up(api, car, session, vin, plan)
 
     reached, final = await watch_until(api, session, vin, ready, plan["temp_f"])
     offset = int(tune.get("offset_min", 0))
-    if reached is None or reached > ready:
+    if started_late:
+        verdict = "skipped tuning (run started late)"
+    elif reached is None or reached > ready:
         offset = min(20, offset + 3)
         verdict = "late - starting 3 min earlier next time"
     elif (ready - reached) >= timedelta(minutes=6):
@@ -364,8 +369,8 @@ async def main() -> None:
     print(f"Mode: {mode} | place: {place} | time: {now:%a %Y-%m-%d %H:%M} Boston")
     if scheduled:
         minutes = now.hour * 60 + now.minute
-        if not (4 * 60 + 30 <= minutes <= 5 * 60 + 50):
-            print("Scheduled run outside the 4:30-5:50 AM Boston window (daylight-saving twin) - skipping.")
+        if not (3 * 60 + 15 <= minutes <= 5 * 60 + 50):
+            print("Scheduled run outside the 3:15-5:50 AM Boston window (daylight-saving twin) - skipping.")
             return
         if holiday_name(now.date()):
             print(f"Holiday ({holiday_name(now.date())}) - no warm-up today.")

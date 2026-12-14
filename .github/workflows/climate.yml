@@ -25,11 +25,12 @@ on:
   # body {"event_type":"warmup","client_payload":{"place":"home"}}
   repository_dispatch:
     types: [warmup]
-  # Weekdays ~4:40 AM Boston (early, because GitHub cron can start late); the
-  # script waits and starts the heat just in time.
-  # Two UTC times cover EST and EDT; the script skips whichever one isn't 5 AM local.
+  # Weekdays, several tries between ~3:20 and ~4:50 AM Boston, because GitHub can
+  # start scheduled runs up to an hour late. The first one to arrive does the job
+  # (runs.json guard); it waits and starts the heat just in time.
   schedule:
-    - cron: "40 8,9 * * 1-5"
+    - cron: "20 8,9 * * 1-5"
+    - cron: "50 7,8,9 * * 1-5"
 
 permissions:
   contents: write
@@ -41,7 +42,7 @@ concurrency:
 jobs:
   warmup:
     runs-on: ubuntu-latest
-    timeout-minutes: 110
+    timeout-minutes: 190
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
