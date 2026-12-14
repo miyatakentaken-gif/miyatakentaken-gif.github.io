@@ -128,8 +128,8 @@ async def main() -> None:
         return
     if scheduled:
         minutes = now.hour * 60 + now.minute
-        if not (14 * 60 + 30 <= minutes <= 15 * 60 + 25):
-            print("Outside the 2:30-3:25 PM Boston window (daylight-saving twin) - skipping.")
+        if not (13 * 60 + 15 <= minutes <= 15 * 60 + 25):
+            print("Outside the 1:15-3:25 PM Boston window (daylight-saving twin) - skipping.")
             return
         if already_ran("afternoon", now.date()):
             print("After-work warm-up already handled today - skipping duplicate run.")
