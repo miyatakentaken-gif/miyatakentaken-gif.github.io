@@ -59,7 +59,7 @@ def _observed(d: date) -> date:
 
 
 # Extra days off to skip (YYYY-MM-DD), e.g. PTO or company holidays.
-EXTRA_SKIP_DATES: set[str] = set()
+EXTRA_SKIP_DATES: set[str] = {"2026-12-15"}  # PTO / days off (YYYY-MM-DD)
 
 
 def holiday_name(d: date) -> str | None:
