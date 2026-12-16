@@ -28,6 +28,9 @@ from climate import (
     holiday_name,
     wake,
     warm_up,
+    watch_until,
+    load_tune,
+    save_tune,
     wheel_off_when_charging,
     weather,
 )
@@ -155,9 +158,12 @@ async def main() -> None:
         st = await car_state(api, session, vin)
         w = await weather(session, "work")
         cabin = st["inside_f"] if st["inside_f"] is not None else w["temp"]
-        lead = max(5, base_lead_minutes(cabin) - 4)  # afternoon car is sun-warmed and heats faster
-        start = today_at(READY) - timedelta(minutes=lead)
-        print(f"Cabin {cabin}F -> lead {lead} min -> start {start:%H:%M}")
+        tune = load_tune()
+        off = int(tune.get("afternoon_offset_min", -4))  # self-tuned, like the morning one
+        lead = max(5, min(45, base_lead_minutes(cabin) + off))
+        ready = today_at(READY)
+        start = ready - timedelta(minutes=lead)
+        print(f"Cabin {cabin}F -> lead {lead} min (tune offset {off}) -> start {start:%H:%M}")
         await sleep_until(start)
 
         # Re-check right before starting, in case I left early.
@@ -168,7 +174,33 @@ async def main() -> None:
         if plan is None:
             print("Warm enough - nothing to do.")
             return
+        started = datetime.now(TZ)
         await warm_up(api, car, session, vin, plan)
+
+        # Self-tuning: was it warm right around 3:32?
+        reached, final = await watch_until(api, session, vin, ready, plan["temp_f"])
+        if (started - start) > timedelta(minutes=3):
+            verdict = "skipped tuning (run started late)"
+        elif reached is None or reached > ready:
+            off = min(20, off + 3)
+            verdict = "late - starting 3 min earlier next time"
+        elif (ready - reached) >= timedelta(minutes=6):
+            early = int((ready - reached).total_seconds() // 60)
+            off = max(-15, off - (early - 3))
+            verdict = f"early by {early} min - starting {early - 3} min later next time"
+        else:
+            verdict = "on time"
+        print("Afternoon tuning:", verdict)
+        tune["afternoon_offset_min"] = off
+        tune.setdefault("afternoon_history", []).append({
+            "date": started.date().isoformat(), "start": f"{started:%H:%M}", "cabin_start_f": cabin,
+            "warm_at": f"{reached:%H:%M}" if reached else None, "cabin_ready_f": final, "verdict": verdict,
+        })
+        tune["afternoon_history"] = tune["afternoon_history"][-40:]
+        try:
+            save_tune(tune)
+        except Exception as e:
+            print("Saving tune failed:", e)
 
         # 2) 3:40 - still at work means overtime: turn it off.
         await sleep_until(today_at(OVERTIME_CHECK))
