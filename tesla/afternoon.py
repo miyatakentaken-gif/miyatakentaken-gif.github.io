@@ -155,7 +155,7 @@ async def main() -> None:
         st = await car_state(api, session, vin)
         w = await weather(session, "work")
         cabin = st["inside_f"] if st["inside_f"] is not None else w["temp"]
-        lead = base_lead_minutes(cabin)
+        lead = max(5, base_lead_minutes(cabin) - 4)  # afternoon car is sun-warmed and heats faster
         start = today_at(READY) - timedelta(minutes=lead)
         print(f"Cabin {cabin}F -> lead {lead} min -> start {start:%H:%M}")
         await sleep_until(start)
