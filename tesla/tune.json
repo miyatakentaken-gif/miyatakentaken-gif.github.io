@@ -39,6 +39,19 @@
       "warm_at": null,
       "cabin_ready_f": 61.3,
       "verdict": "late - starting 3 min earlier next time"
+    },
+    {
+      "date": "2026-12-16",
+      "start": "06:02",
+      "ready": "06:10",
+      "battery": 67,
+      "cabin_start_f": 62.6,
+      "outside_f": 54.4,
+      "feels_f": 52.2,
+      "defrost_s": 120,
+      "warm_at": "06:05",
+      "cabin_ready_f": 69.8,
+      "verdict": "on time"
     }
   ]
 }
