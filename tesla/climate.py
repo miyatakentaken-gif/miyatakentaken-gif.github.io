@@ -215,6 +215,21 @@ async def wheel_off_when_charging(api, car, session, vin, minutes: int = 150) ->
     print("No charging seen - stopped watching.")
 
 
+SUPERCHARGER_NAME = "Tesla Supercharger, 100 Royall St, Canton, MA 02021"
+SUPERCHARGER_GPS = (42.206309, -71.121143)  # Canton, MA (Trillium)
+
+
+async def nav_to_supercharger(api, car, session, vin) -> None:
+    try:
+        await send(api, session, vin, "nav to Supercharger", car.navigation_request, SUPERCHARGER_NAME, tries=2)
+    except Exception as e:
+        print("Nav by name failed, trying GPS:", e)
+        try:
+            await send(api, session, vin, "nav to Supercharger (GPS)", car.navigation_gps_request, *SUPERCHARGER_GPS, tries=2)
+        except Exception as e2:
+            print("Nav to Supercharger failed:", e2)
+
+
 # ---------- decisions ----------
 # fog (45, 48), drizzle (51-57), rain (61-67), showers (80-82)
 FOG_WET_CODES = {45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
@@ -368,11 +383,9 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
 
     reached, final = await watch_until(api, session, vin, ready, plan["temp_f"])
     if st["battery"] is not None and st["battery"] < LATE_BATTERY_PCT:
-        # Low battery = Supercharger day: warm the pack on the way so it charges fast.
-        try:
-            await send(api, session, vin, "battery precondition", car.manual_preconditioning_start, tries=2)
-        except Exception as e:
-            print("Battery precondition not accepted:", e)
+        # Low battery = Supercharger day: navigate to the Canton Supercharger so the car
+        # preconditions the battery on the way (direct precondition command isn't allowed for us).
+        await nav_to_supercharger(api, car, session, vin)
     offset = int(tune.get("offset_min", 0))
     if started_late:
         verdict = "skipped tuning (run started late)"

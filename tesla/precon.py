@@ -1,9 +1,9 @@
-"""One-off: start battery preconditioning for fast charging."""
+"""One-off: navigate to the Canton Supercharger (car preconditions the battery on the way)."""
 import asyncio
 
 import aiohttp
 
-from climate import send, wake
+from climate import nav_to_supercharger, send, wake
 from common import find_vin, make_client
 
 
@@ -14,7 +14,7 @@ async def main() -> None:
         car = api.vehicles.createSigned(vin)
         await wake(api, session, vin)
         await send(api, session, vin, "handshake", car.handshakeInfotainment)
-        await send(api, session, vin, "battery precondition", car.manual_preconditioning_start, tries=2)
+        await nav_to_supercharger(api, car, session, vin)
 
 
 if __name__ == "__main__":
