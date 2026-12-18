@@ -79,5 +79,16 @@
       "cabin_ready_f": 71.6,
       "verdict": "early by 7 min - starting 4 min later next time"
     }
+  ],
+  "afternoon_offset_min": -4,
+  "afternoon_history": [
+    {
+      "date": "2026-12-18",
+      "start": "15:27",
+      "cabin_start_f": 75.9,
+      "warm_at": "15:31",
+      "cabin_ready_f": 69.6,
+      "verdict": "on time"
+    }
   ]
 }
