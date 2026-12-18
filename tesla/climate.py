@@ -367,6 +367,12 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
     await warm_up(api, car, session, vin, plan)
 
     reached, final = await watch_until(api, session, vin, ready, plan["temp_f"])
+    if st["battery"] is not None and st["battery"] < LATE_BATTERY_PCT:
+        # Low battery = Supercharger day: warm the pack on the way so it charges fast.
+        try:
+            await send(api, session, vin, "battery precondition", car.manual_preconditioning_start, tries=2)
+        except Exception as e:
+            print("Battery precondition not accepted:", e)
     offset = int(tune.get("offset_min", 0))
     if started_late:
         verdict = "skipped tuning (run started late)"
