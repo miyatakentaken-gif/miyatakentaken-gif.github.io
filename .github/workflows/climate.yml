@@ -35,8 +35,9 @@ on:
 permissions:
   contents: write
 
+# Scheduled runs can wait for hours; runs started by hand get their own queue so they never wait behind them.
 concurrency:
-  group: tesla
+  group: ${{ github.event_name == 'schedule' && 'tesla' || 'tesla-manual' }}
   cancel-in-progress: false
 
 jobs:
