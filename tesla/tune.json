@@ -91,6 +91,19 @@
       "warm_at": "05:33",
       "cabin_ready_f": 71.6,
       "verdict": "on time"
+    },
+    {
+      "date": "2026-12-22",
+      "start": "05:27",
+      "ready": "05:35",
+      "battery": 54,
+      "cabin_start_f": 40.1,
+      "outside_f": 30.7,
+      "feels_f": 23.2,
+      "defrost_s": 180,
+      "warm_at": "05:32",
+      "cabin_ready_f": 71.6,
+      "verdict": "on time"
     }
   ],
   "afternoon_offset_min": -4,
