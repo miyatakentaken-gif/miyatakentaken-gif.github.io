@@ -1,0 +1,33 @@
+name: Tesla navigate
+
+on:
+  workflow_dispatch:
+    inputs:
+      dest:
+        description: "Address or place to navigate to"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  nav:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Navigate
+        working-directory: tesla
+        env:
+          DEST: ${{ inputs.dest }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
+          TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
+          TESLA_REFRESH_TOKEN: ${{ secrets.TESLA_REFRESH_TOKEN }}
+          TESLA_PRIVATE_KEY: ${{ secrets.TESLA_PRIVATE_KEY }}
+        run: python nav.py
