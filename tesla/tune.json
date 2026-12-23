@@ -1,5 +1,5 @@
 {
-  "offset_min": -11,
+  "offset_min": -8,
   "history": [
     {
       "date": "2026-12-10",
@@ -104,6 +104,19 @@
       "warm_at": "05:32",
       "cabin_ready_f": 71.6,
       "verdict": "on time"
+    },
+    {
+      "date": "2026-12-23",
+      "start": "06:01",
+      "ready": "06:10",
+      "battery": 71,
+      "cabin_start_f": 39.2,
+      "outside_f": 24.3,
+      "feels_f": 18.0,
+      "defrost_s": 180,
+      "warm_at": null,
+      "cabin_ready_f": 69.8,
+      "verdict": "late - starting 3 min earlier next time"
     }
   ],
   "afternoon_offset_min": -4,
