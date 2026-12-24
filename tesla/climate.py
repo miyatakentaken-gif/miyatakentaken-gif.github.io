@@ -15,6 +15,9 @@ Scheduled weekday runs: start at 5:00, read battery + cabin temperature, pick
 the ready time (5:40, or 6:10 when battery >= 60%), start early enough for the
 cabin temperature, then watch the cabin warm up and self-tune the lead time.
 
+Manual runs with LEAVE_AT (HH:MM): from 30 min after sunrise, no defrost and the
+climate starts 5 min before leaving; earlier (dark) times keep the old rules.
+
 Run modes (MODE env): auto (default), dry-run (decide only, send nothing),
 test (climate on at 70F), battery (print battery level and cabin temp).
 """
@@ -150,11 +153,18 @@ async def weather(session: aiohttp.ClientSession, place: str) -> dict:
         "https://api.open-meteo.com/v1/forecast"
         f"?latitude={lat}&longitude={lon}&temperature_unit=fahrenheit"
         "&current=temperature_2m,apparent_temperature,dew_point_2m,relative_humidity_2m,weather_code,snowfall,precipitation"
+        "&daily=sunrise&timezone=America%2FNew_York&forecast_days=1"
     )
     async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
         r.raise_for_status()
-        cur = (await r.json())["current"]
+        data = await r.json()
+        cur = data["current"]
+    try:
+        sunrise = datetime.fromisoformat(data["daily"]["sunrise"][0]).replace(tzinfo=TZ)
+    except Exception:
+        sunrise = None
     w = {
+        "sunrise": sunrise,
         "temp": float(cur["temperature_2m"]),
         "feels": float(cur["apparent_temperature"]),
         "dew": float(cur["dew_point_2m"]),
@@ -235,8 +245,20 @@ async def nav_to_supercharger(api, car, session, vin) -> None:
 FOG_WET_CODES = {45, 48, 51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82}
 
 
-def defrost_seconds(w: dict, hour: int) -> int:
+DAYLIGHT_AFTER_SUNRISE_MIN = 30   # this long after sunrise counts as daylight
+DAYLIGHT_LEAD_MIN = 5             # daylight trips: start the climate 5 min before leaving
+
+
+def is_daylight(w: dict, when: datetime) -> bool:
+    """True from 30 min after today's sunrise on (no defrost, 5-min warm-up)."""
+    sr = w.get("sunrise")
+    return sr is not None and when >= sr + timedelta(minutes=DAYLIGHT_AFTER_SUNRISE_MIN)
+
+
+def defrost_seconds(w: dict, hour: int, when: datetime | None = None) -> int:
     if not 3 <= hour <= 8:
+        return 0
+    if when is not None and is_daylight(w, when):
         return 0
     snowy = w["code"] in SNOW_ICE_CODES or w["snow"] > 0
     if snowy:
@@ -252,7 +274,7 @@ def defrost_seconds(w: dict, hour: int) -> int:
     return 0
 
 
-def decide(w: dict, hour: int) -> dict | None:
+def decide(w: dict, hour: int, when: datetime | None = None) -> dict | None:
     feels = w["feels"]
     if feels < 20:
         plan = {"temp_f": 72, "seat": MED, "wheel": 3}  # seat capped at MED by request
@@ -264,7 +286,7 @@ def decide(w: dict, hour: int) -> dict | None:
         plan = {"temp_f": 70, "seat": OFF, "wheel": 1}
     else:
         return None
-    plan["defrost_s"] = defrost_seconds(w, hour)
+    plan["defrost_s"] = defrost_seconds(w, hour, when)
     return plan
 
 
@@ -414,6 +436,26 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
         await wheel_off_when_charging(api, car, session, vin)
 
 
+async def wait_for_departure(session, place: str, leave_at: str) -> None:
+    """Manual trips with a departure time (HH:MM, today): wait so the car is warm when he leaves.
+    From 30 min after sunrise: start 5 min before. Before that (dark mornings): the old cabin-based lead."""
+    h, m = (int(x) for x in leave_at.split(":"))
+    now = datetime.now(TZ)
+    leave = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    w = await weather(session, place)
+    if is_daylight(w, leave):
+        lead = DAYLIGHT_LEAD_MIN
+        why = "daylight"
+    else:
+        lead = base_lead_minutes(w["temp"])
+        why = f"before sunrise+{DAYLIGHT_AFTER_SUNRISE_MIN}min (sunrise {w['sunrise']:%H:%M})" if w.get("sunrise") else "no sunrise data"
+    start = leave - timedelta(minutes=lead)
+    print(f"Leaving at {leave:%H:%M}: {why} -> lead {lead} min -> start {start:%H:%M}")
+    wait_s = (start - now).total_seconds()
+    if wait_s > 0:
+        await asyncio.sleep(wait_s)
+
+
 async def main() -> None:
     mode = os.environ.get("MODE", "auto").strip() or "auto"
     place = os.environ.get("PLACE", "home").strip() or "home"
@@ -436,7 +478,7 @@ async def main() -> None:
     async with aiohttp.ClientSession() as session:
         if mode == "dry-run":
             w = await weather(session, place)
-            plan = decide(w, now.hour)
+            plan = decide(w, now.hour, now)
             print("Plan:", plan, "| lead at this temp:", base_lead_minutes(w["temp"]), "min (before tuning)")
             return
 
@@ -454,7 +496,11 @@ async def main() -> None:
         if mode == "test":
             plan = {"temp_f": 70, "seat": OFF, "wheel": 0, "defrost_s": 0}
         else:
-            plan = decide(await weather(session, place), now.hour)
+            leave_at = os.environ.get("LEAVE_AT", "").strip()
+            if leave_at:
+                await wait_for_departure(session, place, leave_at)
+            now = datetime.now(TZ)
+            plan = decide(await weather(session, place), now.hour, now)
             if plan is None:
                 print("Warm enough outside - nothing to do.")
                 return

@@ -21,6 +21,11 @@ on:
         options:
           - home
           - work
+      leave_at:
+        description: "Optional HH:MM he leaves today; car is warm by then (5 min ahead in daylight)"
+        required: false
+        default: ""
+        type: string
   # Lets an iPhone Shortcut start it: POST /repos/OWNER/REPO/dispatches
   # body {"event_type":"warmup","client_payload":{"place":"home"}}
   repository_dispatch:
@@ -56,6 +61,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode || github.event.client_payload.mode || 'auto' }}
           PLACE: ${{ inputs.place || github.event.client_payload.place || 'home' }}
+          LEAVE_AT: ${{ inputs.leave_at || github.event.client_payload.leave_at || '' }}
           GH_TOKEN: ${{ secrets.GH_PAT }}
           TESLA_CLIENT_ID: ${{ secrets.TESLA_CLIENT_ID }}
           TESLA_CLIENT_SECRET: ${{ secrets.TESLA_CLIENT_SECRET }}
