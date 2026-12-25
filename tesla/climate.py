@@ -255,7 +255,17 @@ def is_daylight(w: dict, when: datetime) -> bool:
     return sr is not None and when >= sr + timedelta(minutes=DAYLIGHT_AFTER_SUNRISE_MIN)
 
 
+# Paused Dec 25, 2026: small windshield chip, sudden heat could spread it.
+# Set back to True once the glass is repaired.
+DEFROST_ENABLED = False
+
+
 def defrost_seconds(w: dict, hour: int, when: datetime | None = None) -> int:
+    """Defrost time to actually use (always 0 while defrost is paused)."""
+    return defrost_needed_seconds(w, hour, when) if DEFROST_ENABLED else 0
+
+
+def defrost_needed_seconds(w: dict, hour: int, when: datetime | None = None) -> int:
     if not 3 <= hour <= 8:
         return 0
     if when is not None and is_daylight(w, when):
@@ -382,7 +392,7 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
     cabin = st["inside_f"] if st["inside_f"] is not None else w["temp"]
     tune = load_tune()
     lead = base_lead_minutes(cabin) + int(tune.get("offset_min", 0))
-    if defrost_seconds(w, now.hour) >= 300:
+    if defrost_needed_seconds(w, now.hour) >= 300:
         lead += 5  # snow/ice: extra time for the longer defrost
     lead = max(8, min(45, lead))
     start = ready - timedelta(minutes=lead)
