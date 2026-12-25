@@ -6,6 +6,8 @@ Rules:
   * 3:40 - still at work means overtime: turn the climate off.
   * 4:00 - still at work: start heating again.
   * Car not at work at the first check (day off, left early): do nothing.
+  * Fridays: also heat the rear-right seat, always level 1, but only when it is
+    cold enough that the driver seat gets heat too (feels < 45F, cabin < 55F).
 
 Uses the same comfort tiers as the morning script (cabin temp, driver seat,
 steering wheel), minus defrost. Needs the Vehicle Location scope.
@@ -20,6 +22,7 @@ from datetime import datetime, timedelta
 import aiohttp
 
 from climate import (
+    LOW,
     OFF,
     TZ,
     base_lead_minutes,
@@ -31,6 +34,7 @@ from climate import (
     watch_until,
     load_tune,
     save_tune,
+    send,
     wheel_off_when_charging,
     weather,
 )
@@ -43,6 +47,8 @@ RADIUS_MILES = 1.0
 READY = (15, 32)
 OVERTIME_CHECK = (15, 40)
 RECHECK = (16, 0)
+FRIDAY = 4  # Monday=0
+REAR_RIGHT = 5  # seat number in the Fleet API
 
 
 def miles_between(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -122,6 +128,19 @@ async def cabin_now(api, session, vin) -> float | None:
         return None
 
 
+def wants_rear_right(plan: dict, day: datetime) -> bool:
+    return day.weekday() == FRIDAY and plan["seat"] != OFF
+
+
+async def after_work_warm_up(api, car, session, vin, plan: dict) -> None:
+    await warm_up(api, car, session, vin, plan)
+    if wants_rear_right(plan, datetime.now(TZ)):
+        try:
+            await send(api, session, vin, "rear-right seat (Friday)", car.remote_seat_heater_request, REAR_RIGHT, LOW)
+        except Exception as e:  # an extra: never let it break the rest of the run
+            print("Rear-right seat heat failed:", e)
+
+
 async def main() -> None:
     mode = os.environ.get("MODE", "auto").strip() or "auto"
     scheduled = os.environ.get("GITHUB_EVENT_NAME") == "schedule"
@@ -175,7 +194,7 @@ async def main() -> None:
             print("Warm enough - nothing to do.")
             return
         started = datetime.now(TZ)
-        await warm_up(api, car, session, vin, plan)
+        await after_work_warm_up(api, car, session, vin, plan)
 
         # Self-tuning: was it warm right around 3:32?
         reached, final = await watch_until(api, session, vin, ready, plan["temp_f"])
@@ -220,7 +239,7 @@ async def main() -> None:
         print("Still at work at 4:00 - heating again.")
         plan = no_defrost_plan(await weather(session, "work"), await cabin_now(api, session, vin))
         if plan:
-            await warm_up(api, car, session, vin, plan)
+            await after_work_warm_up(api, car, session, vin, plan)
             if plan["wheel"]:
                 await wheel_off_when_charging(api, car, session, vin)
         print("Done.")
