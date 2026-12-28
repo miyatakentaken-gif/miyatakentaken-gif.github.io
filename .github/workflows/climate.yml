@@ -13,6 +13,7 @@ on:
           - dry-run
           - test
           - battery
+          - "off"
       place:
         description: "Where the car is (for the weather lookup)"
         required: true

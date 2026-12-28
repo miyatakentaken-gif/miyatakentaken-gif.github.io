@@ -19,7 +19,7 @@ Manual runs with LEAVE_AT (HH:MM): from 30 min after sunrise, no defrost and the
 climate starts 5 min before leaving; earlier (dark) times keep the old rules.
 
 Run modes (MODE env): auto (default), dry-run (decide only, send nothing),
-test (climate on at 70F), battery (print battery level and cabin temp).
+test (climate on at 70F), off (climate off), battery (print battery level and cabin temp).
 """
 import asyncio
 import json
@@ -62,7 +62,7 @@ def _observed(d: date) -> date:
 
 
 # Extra days off to skip (YYYY-MM-DD), e.g. PTO or company holidays.
-EXTRA_SKIP_DATES: set[str] = {"2026-12-15"}  # PTO / days off (YYYY-MM-DD)
+EXTRA_SKIP_DATES: set[str] = {"2026-12-15", "2026-12-28", "2026-12-31", "2027-01-01"}  # PTO / days off (YYYY-MM-DD)
 
 
 def holiday_name(d: date) -> str | None:
@@ -499,6 +499,12 @@ async def main() -> None:
         if mode == "battery":
             await wake(api, session, vin)
             print(await car_state(api, session, vin))
+            return
+        if mode == "off":
+            # Turn climate off; no point waking a sleeping car (climate is already off then).
+            await send(api, session, vin, "handshake", car.handshakeInfotainment)
+            await send(api, session, vin, "climate stop", car.auto_conditioning_stop)
+            print("Climate off.")
             return
         if scheduled:
             await scheduled_morning(api, car, session, vin, now)
