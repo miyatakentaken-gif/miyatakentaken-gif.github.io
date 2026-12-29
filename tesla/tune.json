@@ -149,6 +149,14 @@
       "warm_at": "15:31",
       "cabin_ready_f": 69.4,
       "verdict": "on time"
+    },
+    {
+      "date": "2026-12-29",
+      "start": "15:26",
+      "cabin_start_f": 59.4,
+      "warm_at": "15:30",
+      "cabin_ready_f": null,
+      "verdict": "on time"
     }
   ]
 }
