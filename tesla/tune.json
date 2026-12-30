@@ -145,7 +145,7 @@
       "verdict": "on time"
     }
   ],
-  "afternoon_offset_min": -4,
+  "afternoon_offset_min": -1,
   "afternoon_history": [
     {
       "date": "2026-12-18",
@@ -170,6 +170,14 @@
       "warm_at": "15:30",
       "cabin_ready_f": null,
       "verdict": "on time"
+    },
+    {
+      "date": "2026-12-30",
+      "start": "15:26",
+      "cabin_start_f": 55.8,
+      "warm_at": "15:32",
+      "cabin_ready_f": 70.5,
+      "verdict": "late - starting 3 min earlier next time"
     }
   ]
 }
