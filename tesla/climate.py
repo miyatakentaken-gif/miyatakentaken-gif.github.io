@@ -12,7 +12,8 @@ likely (<= 38F with the air close to its dew point), or when it is snowing /
 freezing-raining. 2 min normally, 3 min below 20F, 5 min in snow or ice.
 
 Scheduled weekday runs: start at 5:00, read battery + cabin temperature, pick
-the ready time (5:40, or 6:10 when battery >= 60%), start early enough for the
+the ready time (5:35, or 6:10 when battery >= 60%; always 5:35 plus Supercharger
+navigation on the last workday of the week), start early enough for the
 cabin temperature, then watch the cabin warm up and self-tune the lead time.
 
 Manual runs with LEAVE_AT (HH:MM): from 30 min after sunrise, no defrost and the
@@ -81,6 +82,15 @@ def holiday_name(d: date) -> str | None:
     if d.isoformat() in EXTRA_SKIP_DATES:
         return "day off"
     return days.get(d)
+
+
+def is_workday(d: date) -> bool:
+    return d.weekday() < 5 and holiday_name(d) is None
+
+
+def is_last_workday_of_week(d: date) -> bool:
+    """Usually Friday; earlier when the rest of the week is off (e.g. Wed Dec 30, 2026)."""
+    return is_workday(d) and not any(is_workday(d + timedelta(days=i)) for i in range(1, 5 - d.weekday()))
 
 
 async def wake(api, session: aiohttp.ClientSession, vin: str, timeout: int = 150) -> None:
@@ -387,7 +397,11 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
     w = await weather(session, "home")
     print(f"Car: battery {st['battery']}%, cabin {st['inside_f']}F, outside sensor {st['outside_f']}F")
 
-    hm = LATE_READY if (st["battery"] or 0) >= LATE_BATTERY_PCT else EARLY_READY
+    # Last workday of the week is always a Supercharger morning, whatever the battery level.
+    last_workday = is_last_workday_of_week(now.date())
+    if last_workday:
+        print("Last workday of the week -> charging morning (early ready time + Supercharger nav).")
+    hm = LATE_READY if (st["battery"] or 0) >= LATE_BATTERY_PCT and not last_workday else EARLY_READY
     ready = now.replace(hour=hm[0], minute=hm[1], second=0, microsecond=0)
     cabin = st["inside_f"] if st["inside_f"] is not None else w["temp"]
     tune = load_tune()
@@ -405,7 +419,13 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
     w = await weather(session, "home")
     plan = decide(w, datetime.now(TZ).hour)
     if plan is None:
-        print("Warm enough outside - nothing to do.")
+        print("Warm enough outside - no heat needed.")
+        if last_workday:
+            wait_s = (ready - datetime.now(TZ)).total_seconds()
+            if wait_s > 0:
+                await asyncio.sleep(wait_s)
+            await wake(api, session, vin)
+            await nav_to_supercharger(api, car, session, vin)
         return
     started = datetime.now(TZ)
     started_late = (started - start) > timedelta(minutes=3)
@@ -414,7 +434,7 @@ async def scheduled_morning(api, car, session, vin, now: datetime) -> None:
     await warm_up(api, car, session, vin, plan)
 
     reached, final = await watch_until(api, session, vin, ready, plan["temp_f"])
-    if st["battery"] is not None and st["battery"] < LATE_BATTERY_PCT:
+    if last_workday or (st["battery"] is not None and st["battery"] < LATE_BATTERY_PCT):
         # Low battery = Supercharger day: navigate to the Canton Supercharger so the car
         # preconditions the battery on the way (direct precondition command isn't allowed for us).
         await nav_to_supercharger(api, car, session, vin)
